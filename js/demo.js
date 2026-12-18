@@ -2,7 +2,8 @@
 // The sample draft, shown until sheetUrl is set in js/config.js. It runs the real rules (js/rules.js) in this
 // browser only, so editors can try every button. Nothing is sent anywhere.
 
-const DEMO_PASS = 'sample';
+const DEMO_PASS = 'sample';            // the sample's admin passphrase
+const DEMO_CAPTAIN_PASS = 'captain';   // plus the team number: captain1, captain2, ...
 const DEMO_KEY = 'team-draft-sample';
 
 const DEMO_PLAYERS = [
@@ -90,8 +91,21 @@ function demoGet() { return demoView(demoLoad()); }
 
 function demoPost(request) {
   const doc = demoLoad();
-  if (String(request.pass || '').trim() !== DEMO_PASS) return { ok: false, signedOut: true, error: 'That passphrase isn\'t right.' };
+  const given = String(request.pass || '').trim();
+  const captain = given.startsWith(DEMO_CAPTAIN_PASS) ? Number(given.slice(DEMO_CAPTAIN_PASS.length)) - 1 : -1;
+  const role = given === DEMO_PASS ? { admin: true } : Number.isInteger(captain) && captain >= 0 && captain < DRAFT.maxTeams ? { captain } : null;
+  if (!role) return { ok: false, signedOut: true, error: 'That passphrase isn\'t right.' };
+  if (!role.admin) {
+    const allowed = draftAsCaptain(doc.state, request, role.captain);
+    if (allowed.error) return Object.assign(demoView(doc), { ok: false, signedOut: !!allowed.signedOut, error: allowed.error });
+    request = allowed.request;
+  }
+  return Object.assign(demoAct(doc, request, role), { role });
+}
+
+function demoAct(doc, request, role) {
   if (request.action === 'login') return demoView(doc);
+  if (request.action === 'stats' && !role.admin) return Object.assign(demoView(doc), { ok: false, error: 'Only the admin can do that.' });
   if (request.action === 'stats') {
     // The sample can't ask Wise Old Man, so it just stamps its made-up stats as fresh.
     const now = new Date().toISOString().slice(0, 19).replace('T', ' ');

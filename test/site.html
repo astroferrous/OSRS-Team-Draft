@@ -14,7 +14,7 @@
 <body>
 <div class="pretend-bar">
   <b>Pretend sheet</b>
-  <span>Editor passphrase: <code>pretend passphrase</code></span>
+  <span>Admin passphrase: <code>pretend passphrase</code>. Captains: <code>pretend captain 1</code>, <code>pretend captain 2</code> and so on.</span>
   <button type="button" id="other">Another editor picks</button>
   <span>Wise Old Man is pretend too: Update stats makes up numbers.</span>
   <button type="button" id="wipe">Start the pretend sheet over</button>
@@ -34,7 +34,9 @@
       '12-34', 'Crystal Cal', 'Barrows Ben', 'Slayer Sue', 'Herb Lore', 'Fletch Fred'].map((n, k) => [n, tiers[k % tiers.length]]));
     book.save();
   }
-  const gs = await loadSheetScript(book, 'apps-script/draft-sheet.gs');
+  const captains = {};
+  for (let k = 1; k <= 12; k++) captains['CAPTAIN_PASSPHRASE_' + k] = 'pretend captain ' + k;
+  const gs = await loadSheetScript(book, 'apps-script/draft-sheet.gs', captains);
   gs.env.wom.unknown.add('Herb Lore');   // shows the "Not on the hiscores" note
   const realFetch = window.fetch.bind(window);
   const wait = ms => new Promise(r => setTimeout(r, ms));

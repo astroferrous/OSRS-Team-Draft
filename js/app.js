@@ -73,7 +73,8 @@ let firstDraw = true;
 let lastPickCount = 0;      // picks at the last draw, to hear a new one
 let lastTurn = '';          // who was on the clock at the last draw, to ring the bell for the next
 const ui = {
-  editor: !!Pass.get(),     // signed in (checked again by the sheet on every change)
+  editor: false,            // signed in as the admin, who can do everything (the sheet checks again on every change)
+  captain: -1,              // or signed in as this team's captain, who can draft for their team on their turn
   signingIn: false,         // the sign-in box is open
   sending: false,
   setup: null,              // the team setup form's working copy, while it's open
@@ -82,6 +83,8 @@ const ui = {
   search: '',
   sort: '',                 // the pool's sort: '' for the sheet's order, or a stat key
   statsRun: null,           // { since, done, left } while Update stats is running
+  selected: '',             // the pool player the editor clicked, waiting for Draft
+  drafted: '',              // the player this editor just drafted, whose chime already played
 };
 
 const onClock = () => (draft ? draftOnClock(draft) : null);
@@ -101,9 +104,12 @@ async function change(request) {
     const answer = await sendChange(Object.assign({ pass: Pass.get(), version: draft ? draft.version : '' }, request));
     if (answer.signedOut) {
       Pass.clear();
-      ui.editor = false;
+      setRole(null);
       ui.setup = null;
       ui.signingIn = true;
+    } else if (answer.role) {
+      Pass.setRole(answer.role);
+      setRole(answer.role);
     }
     if (Array.isArray(answer.picks)) { draft = answer; rememberDraft(answer); status = { at: Date.now() }; }
     ui.message = answer.ok ? (answer.done ? { text: 'Saved: ' + answer.done + '.' } : null) : { text: answer.error || 'That didn\'t work.', error: true };
@@ -120,14 +126,18 @@ async function change(request) {
 async function signIn(pass) {
   if (!pass.trim() || ui.sending) return;
   Pass.set(pass.trim());
-  ui.editor = true;
   await change({ action: 'login' });
-  if (ui.editor) { ui.signingIn = false; ui.message = { text: 'Signed in. You can draft now.' }; draw(); }
+  if (ui.editor || ui.captain >= 0) {
+    ui.signingIn = false;
+    ui.message = { text: ui.editor ? 'Signed in as the admin.' : 'Signed in as captain of ' + teamName(ui.captain) + '. You can draft when it\'s your turn.' };
+    draw();
+  }
 }
 
 function signOut() {
   Pass.clear();
-  Object.assign(ui, { editor: false, signingIn: false, setup: null, message: null });
+  setRole(null);
+  Object.assign(ui, { signingIn: false, setup: null, message: null, selected: '' });
   draw();
 }
 
@@ -160,9 +170,21 @@ async function updateStats() {
   }
 }
 
+// Clicking a pool player picks them out and shows a Draft button under them. Clicking them again lets go.
+function selectPlayer(rsn) {
+  if (!canDraft() || ui.sending) return;
+  ui.selected = ui.selected === rsn ? '' : rsn;
+  if (ui.selected) Sound.play('bubble');
+  drawPool();
+}
+
 function pickPlayer(rsn) {
-  if (!ui.editor || ui.sending) return;
-  Sound.play('bubble');
+  if (!canDraft() || ui.sending) return;
+  // A captain whose turn comes next hears only the bell when the pick lands, so no chime for them here.
+  const next = draftOnClock({ teams: draft.teams, order: draft.order, picks: { length: draft.picks.length + 1 } });
+  if (!next || next.team !== ui.captain) Sound.play('chime');
+  ui.selected = '';
+  ui.drafted = rsn;
   change({ action: 'pick', rsn, team: onClock() ? '' : ui.target });
 }
 
@@ -187,38 +209,56 @@ function draw() {
   firstDraw = false;
 }
 
-// A fanfare when a player is drafted, then the ship's bell when the next captain is on the clock.
+// Who hears what: everyone hears the chime when a player is drafted. The captain whose turn it now is hears only
+// the bell instead. The editor who clicked Draft already heard the chime then, so it isn't played again.
 function playSounds() {
   const clock = onClock();
   const turn = clock ? draft.picks.length + ':' + clock.team : '';
+  const last = draft.picks[draft.picks.length - 1];
   const drafted = draft.picks.length === lastPickCount + 1;
+  const myTurn = !!clock && clock.team === ui.captain && turn !== lastTurn;
   if (!firstDraw) {
-    if (drafted) Sound.play('fanfare');
-    if (turn && turn !== lastTurn) Sound.play('bell', drafted ? 0.9 : 0);
+    if (myTurn) Sound.play('bell');
+    else if (drafted && !(ui.drafted && last && draftKey(last.rsn) === draftKey(ui.drafted))) Sound.play('chime');
   }
+  if (drafted || !ui.sending) ui.drafted = '';
   lastPickCount = draft.picks.length;
   lastTurn = turn;
 }
 
+// Who this tab is signed in as: the admin, a team's captain, or nobody (role null).
+function setRole(role) {
+  ui.editor = !!(role && role.admin);
+  ui.captain = role && Number.isInteger(role.captain) ? role.captain : -1;
+}
+
+// The admin can always draft; a captain only when their team is on the clock.
+function canDraft() {
+  if (ui.editor) return true;
+  const clock = draft && onClock();
+  return ui.captain >= 0 && !!clock && clock.team === ui.captain;
+}
+
 function drawStatus() {
   const bits = [];
-  if (sampleMode()) {
-    bits.push(h('span', { class: 'demo' }, 'Sample draft. Set sheetUrl in js/config.js to show the real one.'));
-  } else if (status.error) {
+  if (!sampleMode() && status.error) {
     bits.push(h('span', { class: 'error' }, 'Couldn\'t refresh: ' + status.error + '.'));
     if (status.at) bits.push(h('span', {}, 'Showing the copy from ' + new Date(status.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '.'));
-  } else if (status.at) {
-    bits.push(h('span', { class: 'live' }, status.saved ? 'Loading the live draft…' : 'Live draft'));
-    if (draft && draft.updated) bits.push(h('span', {}, 'Last change ' + draft.updated));
-    bits.push(h('span', {}, 'Refreshes every ' + SITE.refreshSeconds + ' seconds'));
   }
-  if (!ui.editor && draft) {
+  // Signed in, the sound button sits next to Sign out instead.
+  if (!ui.editor && ui.captain < 0 && draft) {
     bits.push(h('button', { type: 'button', class: 'linkish', 'aria-expanded': String(ui.signingIn),
-      onclick: () => { ui.signingIn = !ui.signingIn; draw(); if (ui.signingIn) setTimeout(() => $('#pass') && $('#pass').focus()); } }, 'Editor sign in'));
+      onclick: () => { ui.signingIn = !ui.signingIn; draw(); if (ui.signingIn) setTimeout(() => $('#pass') && $('#pass').focus()); } }, 'Sign in'));
+    bits.push(soundButton());
   }
-  bits.push(h('button', { type: 'button', class: 'linkish sound', 'aria-pressed': String(Sound.on),
-    title: 'Sounds for picks and turns', onclick: () => { Sound.toggle(); drawStatus(); } }, Sound.on ? 'Sound: on' : 'Sound: off'));
-  patch($('.status'), JSON.stringify([bits.map(b => b.textContent), ui.signingIn]), () => bits);
+  patch($('.status'), JSON.stringify([bits.map(b => b.textContent), ui.signingIn, Sound.on]), () => bits);
+}
+
+// The speaker button: sounds for picks and turns, off until clicked.
+function soundButton() {
+  return h('button', { type: 'button', class: 'btn sound' + (Sound.on ? ' on' : ''), 'aria-pressed': String(Sound.on),
+    'aria-label': 'Sound', title: Sound.on ? 'Sound is on. Click to mute.' : 'Sound is off. Click to turn it on.',
+    onclick: () => { Sound.toggle(); draw(); } });
 }
 
 // Who picks after the team on the clock, for the next few picks.
@@ -264,18 +304,28 @@ function drawClock() {
 
 function drawEditor() {
   const panel = $('#editor');
-  panel.hidden = !ui.editor && !ui.signingIn;
+  panel.hidden = !ui.editor && ui.captain < 0 && !ui.signingIn;
   if (panel.hidden) { panel.dataset.key = ''; return; }
-  if (!ui.editor) {
+  if (!ui.editor && ui.captain < 0) {
     patch(panel, 'signin' + (ui.message ? ui.message.text : '') + ui.sending, () => {
-      const input = h('input', { id: 'pass', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'Editor passphrase', 'aria-label': 'Editor passphrase' });
+      const input = h('input', { id: 'pass', type: 'password', autocomplete: 'off', spellcheck: 'false', placeholder: 'Passphrase', 'aria-label': 'Admin or captain passphrase' });
       return h('form', { class: 'signin', onsubmit: e => { e.preventDefault(); signIn(input.value); } },
-        h('h2', {}, 'Editor sign in'),
-        h('p', {}, 'Only the draft host can pick players. Everyone else can watch: the page refreshes by itself.'),
+        h('h2', {}, 'Sign in'),
+        h('p', {}, 'Captains sign in with their team\'s passphrase to draft on their turn, and hear a bell when it comes. The admin can do everything. Everyone else can watch: the page refreshes by itself.'),
         h('div', { class: 'row' }, input, h('button', { type: 'submit', class: 'btn', disabled: ui.sending }, ui.sending ? 'Checking…' : 'Sign in')),
-        sampleMode() ? h('p', { class: 'demo-note' }, 'The sample draft\'s passphrase is "' + DEMO_PASS + '".') : '',
+        sampleMode() ? h('p', { class: 'demo-note' }, 'In the sample draft, the admin\'s passphrase is "' + DEMO_PASS + '", and captains\' are "' + DEMO_CAPTAIN_PASS + '1", "' + DEMO_CAPTAIN_PASS + '2" and so on, by team number.') : '',
         message());
     });
+    return;
+  }
+  if (!ui.editor) {
+    // A captain: who they are, and Sign out. What they can do is in the pool.
+    patch(panel, JSON.stringify(['captain', ui.captain, draft.teams[ui.captain], ui.message, Sound.on]), () => [
+      h('div', { class: 'toolbar' },
+        h('span', { class: 'who', style: teamStyle(ui.captain) }, 'Captain of ', h('span', { class: 'team-text' }, teamName(ui.captain))),
+        h('span', { class: 'session' }, soundButton(), h('button', { type: 'button', class: 'btn', onclick: signOut }, 'Sign out'))),
+      message(),
+    ]);
     return;
   }
   if (ui.setup) {
@@ -283,10 +333,10 @@ function drawEditor() {
     if (panel.dataset.key !== 'setup') { panel.dataset.key = 'setup'; drawSetup(); }
     return;
   }
-  const key = JSON.stringify([draft.undo, draft.order, draft.picks.length, ui.sending, ui.message, !!ui.statsRun]);
+  const key = JSON.stringify([draft.undo, draft.order, draft.picks.length, ui.sending, ui.message, !!ui.statsRun, Sound.on]);
   patch(panel, key, () => [
     h('div', { class: 'toolbar' },
-      h('span', { class: 'who' }, 'Editing'),
+      h('span', { class: 'who' }, 'Admin'),
       h('button', { type: 'button', class: 'btn', disabled: ui.sending || !draft.undo, title: draft.undo ? 'Undo: ' + draft.undo : 'Nothing to undo',
         onclick: () => change({ action: 'undo' }) }, 'Undo'),
       h('label', { class: 'order' }, h('span', {}, 'Pick order'),
@@ -298,7 +348,7 @@ function drawEditor() {
         if (confirm('Send all ' + draft.picks.length + ' drafted players back to the pool? Teams and captains stay. Undo can bring the picks back.')) change({ action: 'reset' });
       } }, 'Reset draft'),
       sampleMode() ? h('button', { type: 'button', class: 'btn', disabled: ui.sending, onclick: () => { demoRestart(); ui.message = { text: 'Sample draft started over.' }; watcher.refresh(); } }, 'Restart sample') : '',
-      h('button', { type: 'button', class: 'btn', onclick: signOut }, 'Sign out')),
+      h('span', { class: 'session' }, soundButton(), h('button', { type: 'button', class: 'btn', onclick: signOut }, 'Sign out'))),
     draft.undo ? h('p', { class: 'undo-hint' }, 'Undo will reverse: ' + draft.undo) : '',
     message(),
   ]);
@@ -367,7 +417,10 @@ function drawPool() {
       h('ul', { class: 'players' }));
   }
   box.querySelector('.count').textContent = '(' + players.length + ')';
-  const hint = !ui.editor ? '' : clock ? 'Click a player to draft them to ' + teamName(clock.team) + '.' : 'Click a player to draft them to ' + teamName(ui.target) + '.';
+  const drafting = canDraft();
+  const hint = ui.editor ? 'Click a player, then Draft to add them to ' + teamName(clock ? clock.team : ui.target) + '.'
+    : ui.captain < 0 ? '' : drafting ? 'Your turn: click a player, then Draft.' : 'You can draft for ' + teamName(ui.captain) + ' when it\'s your turn.';
+  if (ui.selected && !players.includes(ui.selected)) ui.selected = '';
   box.querySelector('.pool-hint').textContent = hint;
   const wanted = draftKey(ui.search);
   let shown = wanted ? players.filter(p => draftKey(p).includes(wanted)) : players;
@@ -379,7 +432,8 @@ function drawPool() {
   const team = clock ? clock.team : ui.target;
   const withStats = anyStats();
   box.classList.toggle('with-stats', withStats);
-  patch(box.querySelector('.players'), JSON.stringify([shown, ui.editor, ui.sending, team, draft.teams[team], withStats && shown.map(statsOf)]), () => {
+  if (!drafting) ui.selected = '';
+  patch(box.querySelector('.players'), JSON.stringify([shown, drafting, ui.sending, ui.selected, team, draft.teams[team], withStats && shown.map(statsOf)]), () => {
     if (!draft.players.length) return h('li', { class: 'empty' }, 'No players yet. Add RSNs to the Players tab of the sheet.');
     if (!players.length) return h('li', { class: 'empty' }, 'Everyone has been drafted.');
     if (!shown.length) return h('li', { class: 'empty' }, 'No player matches "' + ui.search + '".');
@@ -387,8 +441,11 @@ function drawPool() {
       h('span', { class: 'top' }, h('span', { class: 'rsn' }, rsn), caBadge(rsn),
         withStats ? h('span', { class: 'ehb', title: 'Efficient hours bossed' }, number(statsOf(rsn).ehb), h('small', {}, ' EHB')) : ''),
       withStats ? statLine(rsn) : ''];
-    return shown.map(rsn => h('li', {}, ui.editor
-      ? h('button', { type: 'button', class: 'player', disabled: ui.sending, style: teamStyle(team), title: 'Draft ' + rsn + ' to ' + teamName(team), onclick: () => pickPlayer(rsn) }, inside(rsn))
+    return shown.map(rsn => h('li', {}, drafting
+      ? [h('button', { type: 'button', class: 'player' + (ui.selected === rsn ? ' selected' : ''), 'aria-pressed': String(ui.selected === rsn),
+          disabled: ui.sending, style: teamStyle(team), onclick: () => selectPlayer(rsn) }, inside(rsn)),
+        ui.selected === rsn ? h('button', { type: 'button', class: 'btn draft', disabled: ui.sending, style: teamStyle(team), onclick: () => pickPlayer(rsn) },
+          'Draft to ' + teamName(team)) : '']
       : h('span', { class: 'player' }, inside(rsn))));
   });
 }
@@ -396,6 +453,11 @@ function drawPool() {
 function drawTeams() {
   const clock = onClock();
   const withStats = anyStats();
+  // A team member: name, CA tier and EHB on one line, their other stats under it.
+  const member = (rsn, extra) => h('div', { class: 'member' },
+    h('div', { class: 'top' }, h('span', { class: 'rsn', title: rsn }, rsn), caBadge(rsn),
+      withStats ? h('span', { class: 'ehb', title: 'Efficient hours bossed' }, number(statsOf(rsn).ehb), h('small', {}, ' EHB')) : '', extra || ''),
+    withStats ? statLine(rsn) : '');
   const key = JSON.stringify([draft.teams, draft.picks, ui.editor, ui.sending, clock && clock.team, draft.order, withStats && draft.stats]);
   patch($('#teams'), key, () => draft.teams.map((t, k) => {
     const picks = draft.picks.map((p, n) => Object.assign({ n: n + 1 }, p)).filter(p => p.team === k);
@@ -404,21 +466,16 @@ function drawTeams() {
     return h('section', { class: 'panel team' + (clock && clock.team === k ? ' up' : ''), style: teamStyle(k), 'aria-label': t.name },
       h('header', {}, h('h3', {}, t.name), h('span', { class: 'size' }, size + (size === 1 ? ' player' : ' players'))),
       h('ol', {},
-        t.captain ? h('li', { class: 'captain' }, crown(), h('span', { class: 'rsn' }, t.captain), caBadge(t.captain),
-          withStats ? h('span', { class: 'ehb' }, number(statsOf(t.captain).ehb)) : h('span', { class: 'tag' }, 'Captain'),
-          withStats ? statLine(t.captain) : '') : '',
+        t.captain ? h('li', { class: 'captain' }, h('span', { class: 'n' }, crown()), member(t.captain, !withStats && h('span', { class: 'tag' }, 'Captain'))) : '',
         picks.map(p => h('li', { class: !firstDraw && !seen.has(draftKey(p.rsn)) ? 'fresh' : '' },
-          h('span', { class: 'n' }, '#' + p.n),
-          h('span', { class: 'rsn', title: p.rsn }, p.rsn), caBadge(p.rsn),
-          withStats ? h('span', { class: 'ehb', title: 'EHB' }, number(statsOf(p.rsn).ehb)) : '',
+          h('span', { class: 'n' }, '#' + p.n), member(p.rsn),
           ui.editor ? h('select', { class: 'move', disabled: ui.sending, 'aria-label': 'Move ' + p.rsn, onchange: e => {
             const to = e.target.value;
             if (to === 'pool') change({ action: 'unpick', rsn: p.rsn });
             else if (to !== '') change({ action: 'move', rsn: p.rsn, team: Number(to) });
           } }, h('option', { value: '' }, 'Move'),
             draft.teams.map((o, j) => (j === k ? '' : h('option', { value: j }, 'To ' + o.name))),
-            h('option', { value: 'pool' }, 'Back to pool')) : '',
-          withStats ? statLine(p.rsn) : '')),
+            h('option', { value: 'pool' }, 'Back to pool')) : '')),
         !picks.length && !t.captain ? h('li', { class: 'empty' }, 'No players yet') : ''),
       withStats && members.length ? teamTotals(members) : '');
   }));
@@ -458,8 +515,11 @@ function drawLog() {
 document.title = SITE.title;
 $('.masthead h1').textContent = SITE.title;
 $('.tagline').textContent = SITE.tagline;
+if (Pass.get()) setRole(Pass.role());
 const watcher = watchDraft((fresh, info) => {
   if (fresh) draft = fresh;
   status = info;
   draw();
 });
+// A tab with a phrase but no role yet (signed in before captains existed) asks the sheet who it is.
+if (Pass.get() && !Pass.role()) change({ action: 'login' });

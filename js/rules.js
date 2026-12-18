@@ -178,6 +178,18 @@ function draftServe(cur, request, now) {
   return { summary: done.summary, save: { state: done.state, version: cur.version + 1, push: { summary: done.summary, state: cur.state } } };
 }
 
+// What a captain may do: draft a player to their own team, only when their team is on the clock. Everything else is
+// the admin's. Returns { request } (the pick, sent to their team) or { error }.
+function draftAsCaptain(state, request, team) {
+  if (team >= state.teams.length) return { error: 'That captain\'s team isn\'t in the draft.', signedOut: true };
+  if (request.action === 'login') return { request: request };
+  if (request.action !== 'pick') return { error: 'Only the admin can do that.' };
+  const clock = draftOnClock(state);
+  if (!clock) return { error: 'In free pick, the admin drafts for every team.' };
+  if (clock.team !== team) return { error: 'It isn\'t your turn yet: ' + state.teams[clock.team].name + ' are picking.' };
+  return { request: { action: 'pick', rsn: request.rsn, team: '', version: request.version } };
+}
+
 // What everyone sees.
 function draftView(cur, updated) {
   return {

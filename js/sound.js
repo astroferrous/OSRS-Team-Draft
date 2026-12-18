@@ -43,8 +43,8 @@ const Sound = (() => {
     bell(at) {
       [[1, 0.3, 2.2], [2.01, 0.12, 1.4], [2.76, 0.1, 1], [5.4, 0.05, 0.5]].forEach(([m, peak, dur]) => tone(660 * m, at, dur, 'sine', peak, 0.003));
     },
-    // Four rising notes: C, E, G, high C.
-    fanfare(at) {
+    // The chime: four rising notes, C, E, G, high C.
+    chime(at) {
       [[0, 0, 0.13], [4, 0.13, 0.13], [7, 0.26, 0.13], [12, 0.39, 0.5]].forEach(([n, d, len]) => {
         const f = 523.25 * Math.pow(2, n / 12);
         tone(f, at + d, len + 0.05, 'square', 0.09, 0.01);
@@ -63,7 +63,7 @@ const Sound = (() => {
     toggle() {
       on = !on;
       try { localStorage.setItem(KEY, on ? 'on' : 'off'); } catch {}
-      if (on && ready()) sounds.bubble(0);   // a little blip, so you know it works
+      if (on && ready()) sounds.chime(0);   // so you know it works
     },
     // Plays a sound by name, `at` seconds from now.
     play(name, at = 0) { if (ready()) sounds[name](at); },

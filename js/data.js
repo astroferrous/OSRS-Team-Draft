@@ -49,7 +49,11 @@ async function sendChange(request) {
 const Pass = {
   get() { try { return sessionStorage.getItem(PASS_KEY) || ''; } catch { return ''; } },
   set(value) { try { sessionStorage.setItem(PASS_KEY, value); } catch {} },
-  clear() { try { sessionStorage.removeItem(PASS_KEY); } catch {} },
+  clear() { try { sessionStorage.removeItem(PASS_KEY); sessionStorage.removeItem(PASS_KEY + '-role'); } catch {} },
+  // Who the sheet said the phrase belongs to: { admin: true } or { captain: k }. Only decides what the page shows;
+  // the sheet checks the phrase again on every change.
+  role() { try { return JSON.parse(sessionStorage.getItem(PASS_KEY + '-role')) || null; } catch { return null; } },
+  setRole(role) { try { sessionStorage.setItem(PASS_KEY + '-role', JSON.stringify(role)); } catch {} },
 };
 
 // Calls render(draft, status) with the saved copy, then the sheet's draft, again every refreshSeconds, and whenever

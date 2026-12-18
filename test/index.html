@@ -139,9 +139,46 @@
     check('the Settings tab keeps the pick order', view.order === 'round', view.order);
 
     // Missing passphrase and bad requests.
-    const noPhrase = await loadSheetScript(book, '../apps-script/draft-sheet.gs', { EDIT_PASSPHRASE: '' });
-    answer = callPost(noPhrase, { action: 'login', pass: '' });
-    check('no EDIT_PASSPHRASE means nobody can edit', !answer.ok && /EDIT_PASSPHRASE/.test(answer.error), answer);
+    const noPhrase = await loadSheetScript(book, '../apps-script/draft-sheet.gs', { EDIT_PASSPHRASE: '', CAPTAIN_PASSPHRASE_1: 'lonely captain' });
+    answer = callPost(noPhrase, { action: 'login', pass: 'lonely captain' });
+    check('no admin passphrase means nobody can edit, captains included', !answer.ok && /ADMIN_PASSPHRASE/.test(answer.error), answer);
+
+    // Admin and captain passphrases.
+    {
+      const capBook = pretendBook();
+      capBook.setPlayers(['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot']);
+      const cs = await loadSheetScript(capBook, '../apps-script/draft-sheet.gs',
+        { EDIT_PASSPHRASE: '', ADMIN_PASSPHRASE: 'admin words', CAPTAIN_PASSPHRASE_1: 'cap one', CAPTAIN_PASSPHRASE_2: 'cap two', CAPTAIN_PASSPHRASE_9: 'cap nine' });
+      const cp = request => callPost(cs, request);
+      let a = cp({ action: 'login', pass: ' admin words ' });
+      check('ADMIN_PASSPHRASE signs in as the admin', a.ok && a.role && a.role.admin === true, a.role || a);
+      a = cp({ action: 'login', pass: 'cap two' });
+      check('a captain passphrase signs in as that team\'s captain', a.ok && a.role && a.role.captain === 1, a.role || a);
+      check('no answer contains a captain passphrase', !JSON.stringify(a).includes('cap two') && !JSON.stringify(a).includes('cap one'));
+      a = cp({ action: 'pick', rsn: 'Alpha', team: 1, pass: 'cap two', version: a.version });
+      check('a captain can\'t pick out of turn', !a.ok && /isn't your turn/.test(a.error) && a.picks.length === 0, a.error);
+      a = cp({ action: 'pick', rsn: 'Alpha', team: 1, pass: 'cap one', version: a.version });
+      check('a captain picks for their own team on their turn, whatever team they ask for', a.ok && a.picks.length === 1 && a.picks[0].team === 0 && a.role.captain === 0, a.picks);
+      a = cp({ action: 'pick', rsn: 'Bravo', pass: 'cap two', version: a.version });
+      check('the next captain picks on their turn', a.ok && a.picks.length === 2 && a.picks[1].team === 1, a.picks);
+      const v = a.version;
+      check('captains can\'t undo, move, reset, change teams or the pick order, or update stats',
+        ['undo', 'reset', 'order', 'teams', 'unpick', 'move', 'stats'].every(action => {
+          const r = cp({ action, rsn: 'Alpha', team: 2, order: 'free', teams: [], pass: 'cap one', version: v });
+          return !r.ok && /Only the admin/.test(r.error);
+        }) && cp({ action: 'login', pass: 'admin words' }).version === v);
+      a = cp({ action: 'login', pass: 'cap nine' });
+      check('a captain of a team that isn\'t in the draft is signed out', !a.ok && a.signedOut, a);
+      a = cp({ action: 'pick', rsn: 'Charlie', pass: 'admin words', version: v });
+      check('the admin drafts on any team\'s turn', a.ok && a.picks[2].team === 2, a.picks);
+      a = cp({ action: 'move', rsn: 'Charlie', team: 3, pass: 'admin words', version: a.version });
+      check('the admin can move a player to any team', a.ok && a.picks[2].team === 3, a.picks);
+      a = cp({ action: 'order', order: 'free', pass: 'admin words', version: a.version });
+      a = cp({ action: 'pick', rsn: 'Delta', team: 0, pass: 'cap one', version: a.version });
+      check('in free pick, only the admin drafts', !a.ok && /free pick/.test(a.error), a.error);
+      a = cp({ action: 'login', pass: 'cap three' });
+      check('a phrase nobody has is refused', !a.ok && a.signedOut, a);
+    }
     answer = JSON.parse(gs.doPost({ postData: { contents: 'not json' } }).text);
     check('a garbled request gets an error, not a crash', !answer.ok && answer.error, answer);
     answer = post({ action: 'explode', pass, version });

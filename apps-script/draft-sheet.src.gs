@@ -3,8 +3,10 @@
  *
  * Paste apps-script/draft-sheet.gs (not this .src.gs file) into the draft sheet's Extensions > Apps Script, as the
  * only file. See README.md for the full steps. In short:
- *   1. Project Settings > Script properties: add EDIT_PASSPHRASE. Type the phrase there yourself; it never goes in
- *      the repo or the website.
+ *   1. Project Settings > Script properties: add ADMIN_PASSPHRASE (the admin can do everything), and optionally
+ *      CAPTAIN_PASSPHRASE_1, CAPTAIN_PASSPHRASE_2, ... (team 1's captain, team 2's, and so on: a captain can draft
+ *      for their own team on their turn). Type the phrases there yourself; they never go in the repo or the website.
+ *      EDIT_PASSPHRASE, the old name for ADMIN_PASSPHRASE, still works.
  *   2. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone.
  *   3. Copy the Web app URL (it ends in /exec) into sheetUrl in js/config.js.
  * After changing the code, use Deploy > Manage deployments > Edit > Version: New version, so the URL stays the same.
@@ -23,7 +25,7 @@
  *   Settings  the pick order and the draft's version number.
  *   History   (hidden) what Undo steps back through.
  *
- * Anyone with the Web app URL can read the draft (doGet). Changing it (doPost) needs EDIT_PASSPHRASE.
+ * Anyone with the Web app URL can read the draft (doGet). Changing it (doPost) needs the admin's or a captain's phrase.
  *
  * Don't edit draft-sheet.gs directly: it's built from this file and js/rules.js by  python apps-script/build.py
  */
@@ -69,18 +71,37 @@ function reply(body) {
 }
 
 function handle(book, request) {
-  const phrase = String(PropertiesService.getScriptProperties().getProperty('EDIT_PASSPHRASE') || '').trim();
-  if (!phrase) return { ok: false, error: 'The draft has no editor passphrase yet. Add EDIT_PASSPHRASE in the script\'s Script properties.' };
-  if (!samePhrase(request.pass, phrase)) {
+  const props = PropertiesService.getScriptProperties();
+  const admin = String(props.getProperty('ADMIN_PASSPHRASE') || props.getProperty('EDIT_PASSPHRASE') || '').trim();
+  if (!admin) return { ok: false, error: 'The draft has no admin passphrase yet. Add ADMIN_PASSPHRASE in the script\'s Script properties.' };
+  const role = whoIs(request.pass, admin, props);
+  if (!role) {
     // Each wrong guess in the last 10 minutes adds a second to the wait (up to 10), before the lock is taken,
-    // so guessing is slow but the real editor, who knows the phrase, is never held up.
+    // so guessing is slow but the admin and captains, who know their phrases, are never held up.
     const cache = CacheService.getScriptCache();
     const wrong = Number(cache.get('wrong') || 0) + 1;
     cache.put('wrong', String(wrong), WRONG_WINDOW);
     Utilities.sleep(Math.min(10, wrong) * 1000);
     return { ok: false, signedOut: true, error: 'That passphrase isn\'t right.' };
   }
+  const answer = act(book, request, role);
+  if (!answer.signedOut) answer.role = role;
+  return answer;
+}
+
+// { admin: true }, { captain: k } for team k's CAPTAIN_PASSPHRASE_(k+1), or null. The admin's phrase wins a tie.
+function whoIs(given, admin, props) {
+  if (samePhrase(given, admin)) return { admin: true };
+  for (let k = 0; k < DRAFT.maxTeams; k++) {
+    const phrase = String(props.getProperty('CAPTAIN_PASSPHRASE_' + (k + 1)) || '').trim();
+    if (phrase && samePhrase(given, phrase)) return { captain: k };
+  }
+  return null;
+}
+
+function act(book, request, role) {
   if (request.action === 'stats') {
+    if (!role.admin) return Object.assign(draftView(readDraft(book), readSetting(book, 'Updated')), { ok: false, error: 'Only the admin can do that.' });
     // Looks players up on Wise Old Man for up to 20 seconds, without holding up the draft, and says how many are left.
     const since = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(String(request.since)) ? String(request.since) : stamp(new Date());
     const run = updateStats(book, since, 20000);
@@ -91,6 +112,12 @@ function handle(book, request) {
   if (!lock.tryLock(20000)) return { ok: false, error: 'The draft is busy. Try again in a moment.' };
   try {
     const cur = readDraft(book);
+    if (!role.admin) {
+      // Checked under the lock, against the draft as it is now, so a captain can't pick out of turn.
+      const allowed = draftAsCaptain(cur.state, request, role.captain);
+      if (allowed.error) return Object.assign(draftView(cur, readSetting(book, 'Updated')), { ok: false, signedOut: !!allowed.signedOut, error: allowed.error });
+      request = allowed.request;
+    }
     if (request.action === 'login') return draftView(cur, readSetting(book, 'Updated'));
     const now = stamp(new Date());
     const done = draftServe(cur, request, now);
