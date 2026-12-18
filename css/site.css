@@ -70,8 +70,7 @@ input[type="color"] { width: 46px; height: 36px; padding: 2px; border: 2px solid
 .linkish:hover { color: var(--yellow); }
 
 /* ------------------------------------------------------------ header and status */
-.masthead { display: flex; align-items: center; justify-content: center; gap: 20px; padding: 22px 12px 8px; }
-.masthead img { image-rendering: pixelated; filter: drop-shadow(3px 3px 0 #000); }
+.masthead { display: flex; align-items: center; justify-content: center; gap: 20px; padding: 22px 12px 8px; text-align: center; }
 .masthead h1 { font-size: clamp(32px, 5.4vw, 58px); color: var(--orange); text-shadow: 3px 3px 0 #000; }
 .tagline { margin: 4px 0 0; color: var(--yellow); font-size: 21px; }
 .status { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; min-height: 24px; margin: 10px 0 12px; color: var(--muted); font-size: 16px; text-align: center; }
@@ -181,7 +180,6 @@ body.sending .players, body.sending .teams { opacity: .8; }
   body { font-size: 18px; }
   main { padding: 0 8px 24px; }
   .masthead { gap: 12px; padding: 16px 8px 4px; }
-  .masthead img { width: 64px; height: 64px; }
   .tagline { font-size: 18px; }
   .teams { grid-template-columns: 1fr; }
   .toolbar .btn, .toolbar select { font-size: 17px; padding: 6px 10px; }
