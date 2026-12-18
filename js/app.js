@@ -30,7 +30,9 @@ const crown = () => h('span', { class: 'crown', 'aria-hidden': 'true' });
 // The stats each player can have, in the order they're shown. CA tier comes from the sheet; the rest from Wise Old Man.
 const STATS = [
   { key: 'ehb', label: 'EHB', sort: 'EHB' },
+  { key: 'cmb', label: 'Cmb', sort: 'Combat level' },
   { key: 'slayer', label: 'Slayer', sort: 'Slayer level' },
+  { key: 'clues', label: 'Clues', sort: 'Clue scrolls' },
   { key: 'cox', label: 'CoX', sort: 'CoX KC' },
   { key: 'cm', label: 'CM', sort: 'CM CoX KC' },
   { key: 'tob', label: 'ToB', sort: 'ToB KC' },
@@ -38,7 +40,7 @@ const STATS = [
   { key: 'toa', label: 'ToA', sort: 'ToA KC' },
   { key: 'tfa', label: 'TFA', sort: 'TFA KC' },
 ];
-const RAIDS = STATS.slice(2);
+const RAIDS = STATS.slice(4);
 const SORTS = [{ key: '', sort: 'Sheet order' }, { key: 'ca', sort: 'CA tier' }].concat(STATS);
 const CA_SHORT = { Easy: 'Easy', Medium: 'Med', Hard: 'Hard', Elite: 'Elite', Master: 'Master', Grandmaster: 'GM' };
 
@@ -384,7 +386,8 @@ function drawTeams() {
       h('header', {}, h('h3', {}, t.name), h('span', { class: 'size' }, size + (size === 1 ? ' player' : ' players'))),
       h('ol', {},
         t.captain ? h('li', { class: 'captain' }, crown(), h('span', { class: 'rsn' }, t.captain), caBadge(t.captain),
-          withStats ? h('span', { class: 'ehb' }, number(statsOf(t.captain).ehb)) : h('span', { class: 'tag' }, 'Captain')) : '',
+          withStats ? h('span', { class: 'ehb' }, number(statsOf(t.captain).ehb)) : h('span', { class: 'tag' }, 'Captain'),
+          withStats ? statLine(t.captain) : '') : '',
         picks.map(p => h('li', { class: !firstDraw && !seen.has(draftKey(p.rsn)) ? 'fresh' : '' },
           h('span', { class: 'n' }, '#' + p.n),
           h('span', { class: 'rsn', title: p.rsn }, p.rsn), caBadge(p.rsn),
@@ -395,13 +398,14 @@ function drawTeams() {
             else if (to !== '') change({ action: 'move', rsn: p.rsn, team: Number(to) });
           } }, h('option', { value: '' }, 'Move'),
             draft.teams.map((o, j) => (j === k ? '' : h('option', { value: j }, 'To ' + o.name))),
-            h('option', { value: 'pool' }, 'Back to pool')) : '')),
+            h('option', { value: 'pool' }, 'Back to pool')) : '',
+          withStats ? statLine(p.rsn) : '')),
         !picks.length && !t.captain ? h('li', { class: 'empty' }, 'No players yet') : ''),
       withStats && members.length ? teamTotals(members) : '');
   }));
 }
 
-// A team's averages and raid totals, so everyone can see how balanced the teams are.
+// A team's averages, GM count, clue and raid totals, so everyone can see how balanced the teams are.
 function teamTotals(members) {
   const all = members.map(statsOf);
   const sum = key => (all.some(s => s[key] != null) ? all.reduce((n, s) => n + (s[key] || 0), 0) : null);
@@ -412,9 +416,11 @@ function teamTotals(members) {
   const ca = all.filter(s => s.ca);
   const caAvg = ca.length ? CA_TIERS[Math.round(ca.reduce((n, s) => n + CA_TIERS.indexOf(s.ca), 0) / ca.length)] : '';
   return h('footer', { class: 'totals' },
-    h('p', {}, h('span', {}, 'Total EHB ', h('b', {}, number(sum('ehb')))), h('span', {}, 'Avg Slayer ', h('b', {}, number(avg('slayer')))),
-      caAvg ? h('span', {}, 'Avg CA ', h('b', {}, caAvg)) : ''),
-    h('p', { class: 'raids' }, RAIDS.map(t => h('span', {}, t.label + ' ', h('b', {}, number(sum(t.key)))))));
+    h('p', {}, h('span', {}, 'Total EHB ', h('b', {}, number(sum('ehb')))), h('span', {}, 'Avg Cmb ', h('b', {}, number(avg('cmb')))),
+      h('span', {}, 'Avg Slayer ', h('b', {}, number(avg('slayer')))), caAvg ? h('span', {}, 'Avg CA ', h('b', {}, caAvg)) : '',
+      h('span', { title: 'Grandmaster Combat Achievements' }, 'GMs ', h('b', {}, number(all.filter(s => s.ca === 'Grandmaster').length)))),
+    h('p', { class: 'raids' }, h('span', {}, 'Clues ', h('b', {}, number(sum('clues')))),
+      RAIDS.map(t => h('span', {}, t.label + ' ', h('b', {}, number(sum(t.key)))))));
 }
 
 function drawLog() {

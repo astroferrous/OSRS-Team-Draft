@@ -163,15 +163,19 @@
       check('Update stats looks up each player once', a.ok && a.statsRun.updated === 6 && a.statsRun.left === 0, a.statsRun || a);
       check('the API key and a User-Agent go with each request', wom.requests.every(r => r.headers['x-api-key'] === 'test-key' && r.headers['User-Agent'] === 'OSRS-Team-Draft'), wom.requests[0]);
       check('a player Wise Old Man doesn\'t track yet is added', wom.requests.some(r => r.method === 'post' && r.url.endsWith('New%20Guy')) && rowOf('New Guy')[2] !== '', rowOf('New Guy'));
-      check('the stats headings are written', sheetRows()[0].join('|') === 'RSN|CA tier|EHB|Slayer|CoX|CM CoX|ToB|HMT|ToA|TFA|Stats updated|Stats note', sheetRows()[0]);
+      check('the stats headings are written', sheetRows()[0].join('|') === 'RSN|CA tier|EHB|Cmb|Slayer|Clues|CoX|CM CoX|ToB|HMT|ToA|TFA|Stats updated|Stats note', sheetRows()[0]);
       check('RSN and CA tier columns are left alone', rowOf('Alpha')[1] === 'GM' && rowOf('10-4')[1] === 'hard');
       const alpha = wom.statsFor('Alpha').latestSnapshot.data.bosses;
-      check('EHB is rounded and ToA adds Expert', rowOf('Alpha')[2] === Math.round(wom.statsFor('Alpha').ehb) && rowOf('Alpha')[8] === alpha.tombs_of_amascut.kills + alpha.tombs_of_amascut_expert.kills, rowOf('Alpha'));
-      check('an unranked kill count is blank, not 0', rowOf('Alpha')[7] === '', rowOf('Alpha'));
-      check('a player not on the hiscores gets a note and no stats', rowOf('Nobody Here')[11] === 'Not on the hiscores' && rowOf('Nobody Here')[2] === '', rowOf('Nobody Here'));
-      check('the update time stays text', /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(rowOf('Bravo')[10]), rowOf('Bravo')[10]);
+      check('EHB is rounded and ToA adds Expert', rowOf('Alpha')[2] === Math.round(wom.statsFor('Alpha').ehb) && rowOf('Alpha')[10] === alpha.tombs_of_amascut.kills + alpha.tombs_of_amascut_expert.kills, rowOf('Alpha'));
+      check('an unranked kill count is blank, not 0', rowOf('Alpha')[9] === '', rowOf('Alpha'));
+      check('a player not on the hiscores gets a note and no stats', rowOf('Nobody Here')[13] === 'Not on the hiscores' && rowOf('Nobody Here')[2] === '', rowOf('Nobody Here'));
+      check('the update time stays text', /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(rowOf('Bravo')[12]), rowOf('Bravo')[12]);
       check('everyone sees the stats, CA tiers included', a.stats.alpha.ca === 'Grandmaster' && a.stats.bravo.ca === 'Elite' && a.stats['10 4'].ca === 'Hard' && a.stats.alpha.ehb > 0, a.stats);
-      check('the doGet view has the stats too', callGet(ws).stats.bravo.slayer === rowOf('Bravo')[3]);
+      check('the doGet view has the stats too', callGet(ws).stats.bravo.slayer === rowOf('Bravo')[4]);
+      check('combat level and total clues come from Wise Old Man', ['Alpha', 'Bravo', 'Charlie'].every(name => {
+        const w = wom.statsFor(name), clues = w.latestSnapshot.data.activities.clue_scrolls_all.score;
+        return rowOf(name)[3] === w.combatLevel && rowOf(name)[5] === (clues < 0 ? '' : clues) && a.stats[name.toLowerCase()].cmb === w.combatLevel;
+      }), ['Alpha', 'Bravo', 'Charlie'].map(rowOf));
       check('updating stats doesn\'t change the draft version', a.version === 0, a.version);
       a = callPost(ws, { action: 'stats', pass, since: '2000-01-01 00:00:00' });
       check('players already updated in this run are skipped', a.ok && a.statsRun.updated === 0 && a.statsRun.left === 0, a.statsRun);
@@ -190,7 +194,7 @@
       const before = limitBook.getSheetByName('Players').d[1][2];
       lim.env.wom.down = true;
       a = callPost(lim, { action: 'stats', pass, since: '2999-01-01 00:00:00' });
-      check('when Wise Old Man is down, the old stats stay', a.ok && limitBook.getSheetByName('Players').d[1][2] === before && /Couldn't reach/.test(limitBook.getSheetByName('Players').d[1][11]), limitBook.getSheetByName('Players').d[1]);
+      check('when Wise Old Man is down, the old stats stay', a.ok && limitBook.getSheetByName('Players').d[1][2] === before && /Couldn't reach/.test(limitBook.getSheetByName('Players').d[1][13]), limitBook.getSheetByName('Players').d[1]);
       lim.setUpStatsTimer();
       lim.setUpStatsTimer();
       check('setUpStatsTimer makes one hourly timer', lim.env.triggers.length === 1 && lim.env.triggers[0].hours === 1 && lim.env.triggers[0].fn === 'refreshStatsHourly', lim.env.triggers);

@@ -146,7 +146,7 @@ button.player:disabled { color: #9a8f78; cursor: default; }
 .team.up { outline-color: var(--yellow); box-shadow: inset 0 0 0 2px #17130e, inset 0 0 0 3px #5b4f3d, 0 0 0 4px #0b0907, 0 0 18px color-mix(in srgb, var(--team) 70%, transparent); }
 .team.up header h3::after { content: " · picking"; font-size: 16px; color: var(--yellow); }
 .team ol { list-style: none; margin: 0; padding: 4px 10px 0; }
-.team li { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 3px 0; border-bottom: 1px solid #2b241c; }
+.team li { display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; min-height: 34px; padding: 3px 0; border-bottom: 1px solid #2b241c; }
 .team li:last-child { border-bottom: 0; }
 .team .n { color: var(--muted); font-size: 15px; min-width: 30px; }
 .team .rsn { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -191,6 +191,8 @@ body.sending .players, body.sending .teams { opacity: .8; }
 .ca-grandmaster { background: linear-gradient(#ffe27a, #d79b1f); }
 .team .ehb { font-size: 15px; color: var(--yellow); min-width: 36px; text-align: right; }
 .team .captain .ehb { font-weight: 400; }
+/* Each member's stats, on a line of their own under the name. */
+.team li .stats { flex-basis: 100%; margin: 0 0 2px 38px; gap: 0 8px; font-size: 14px; line-height: 1.15; }
 .totals { margin: 6px 10px 2px; padding: 6px 8px; background: #0003; border: 1px solid #1a1510; font-size: 15px; color: var(--muted); }
 .totals p { display: flex; flex-wrap: wrap; gap: 0 10px; }
 .totals b { color: var(--yellow); font-weight: 400; }

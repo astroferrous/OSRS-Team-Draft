@@ -16,10 +16,12 @@ It's a static site for GitHub Pages: plain HTML, CSS and JavaScript, plus a smal
   including a reset), reset the draft, and change the teams or the pick order.
 - **Viewing:** anyone with the link sees who's on the clock, the next teams up, the pool, every team and the pick order.
   New picks flash in the team's color.
-- **Player stats:** each player shows their CA tier, EHB, Slayer level and raid KC (CoX, CM CoX, ToB, HMT, ToA with
-  Expert, and TFA). The pool can be sorted by any of them. Each team shows its total EHB, average Slayer level, average
-  CA tier and raid totals, so everyone can see whether the teams are balanced. EHB, Slayer and KC come from
-  [Wise Old Man](https://wiseoldman.net/). CA tiers are typed into the sheet, because Wise Old Man doesn't track them.
+- **Player stats:** each player shows their CA tier, EHB, combat level (Cmb), Slayer level, total clue scrolls
+  (Clues) and raid KC (CoX, CM CoX, ToB, HMT, ToA with Expert, and TFA), both in the pool and under their name on their
+  team. The pool can be sorted by any of them. Each team shows its total EHB, average combat level, average Slayer
+  level, average CA tier, number of Grandmasters (GMs), and its clue and raid totals, so everyone can see whether the teams are balanced. EHB, combat,
+  Slayer, clues and KC come from [Wise Old Man](https://wiseoldman.net/). CA tiers are typed into the sheet, because
+  Wise Old Man doesn't track them.
 - **Two editors at once:** every change carries the draft's version number. If someone else changed the draft first,
   the change is refused and the page shows the latest draft, so nobody overwrites anyone.
 
@@ -55,8 +57,8 @@ and its passphrase is `sample`.
    - You can add players at any time, even during the draft. Names are matched ignoring case, and spaces, underscores
      and hyphens count as the same, like in game.
 
-   The script fills columns C to L the first time stats are updated: EHB, Slayer, CoX, CM CoX, ToB, HMT, ToA, TFA,
-   when the stats were updated, and a note when a lookup failed (such as "Not on the hiscores"). Don't type in those
+   The script fills columns C to N the first time stats are updated: EHB, Cmb, Slayer, Clues, CoX, CM CoX, ToB, HMT,
+   ToA, TFA, when the stats were updated, and a note when a lookup failed (such as "Not on the hiscores"). Don't type in those
    columns: the next update replaces them.
 
 The script adds the other tabs the first time someone edits the draft:
@@ -125,7 +127,7 @@ Apps Script allows plenty for a clan event, but stay at 10 seconds or more.
 4. Click **Update stats** before the draft to look every player up on Wise Old Man. The page shows its progress, and
    pauses by itself if Wise Old Man asks it to slow down. Viewers see the stats as soon as they're saved.
    Wise Old Man's numbers are as fresh as each player's last update there; a player it didn't track yet is added
-   and read from the hiscores. Hiscores only list kill counts above a minimum, so a low KC shows as `–`.
+   and read from the hiscores. Hiscores only list kill counts and clue totals above a minimum, so a low one shows as `–`.
 5. Click players in the pool to draft them. Sort the pool by a stat to find, say, the highest EHB player left. Use **Move** on a player to send them to another team or back to the pool.
 6. **Undo** reverses the last change, one at a time. **Reset draft** sends everyone back to the pool, keeping the teams
    and captains, and Undo can bring the picks back.

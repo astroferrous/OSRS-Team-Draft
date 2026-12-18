@@ -31,7 +31,9 @@ function demoStats(names, now) {
     const kc = (max, k, min) => { const n = Math.round(roll(max, k) * skill); return n < (min || 0) ? null : n; };
     const s = {
       ehb: Math.round(80 + skill * 1100 + roll(150, 2)),
+      cmb: Math.min(126, 96 + Math.round(skill * 24) + roll(7, 13)),
       slayer: Math.min(99, 70 + Math.round(skill * 25) + roll(6, 3)),
+      clues: kc(2400, 14, 10),
       cox: kc(1400, 4, 25), cm: kc(250, 5, 5), tob: kc(900, 6, 25), hmt: kc(200, 7, 5), toa: kc(1600, 8, 25), tfa: kc(120, 10, 5),
       at: now,
     };
@@ -59,7 +61,11 @@ function demoStart() {
 function demoLoad() {
   try {
     const doc = JSON.parse(localStorage.getItem(DEMO_KEY));
-    if (doc && doc.state && Array.isArray(doc.history) && doc.stats) return doc;
+    if (doc && doc.state && Array.isArray(doc.history) && doc.stats) {
+      // A sample saved before combat level and clues were added gets its made-up stats again.
+      if (!Object.values(doc.stats).some(s => 'cmb' in s)) doc.stats = demoStats(doc.players, '');
+      return doc;
+    }
   } catch {}
   return demoStart();
 }

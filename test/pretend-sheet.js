@@ -90,8 +90,10 @@ function pretendWom() {
     const boss = kills => ({ kills, rank: kills < 0 ? -1 : 1000, ehb: 0 });
     return {
       ehb: 100 + n(1, 900) + 0.4,
+      combatLevel: 90 + n(9, 37),
       latestSnapshot: { data: {
         skills: { slayer: { level: 70 + n(2, 30) } },
+        activities: { clue_scrolls_all: { score: n(10, 4) ? n(10, 1500) : -1, rank: 1000 } },
         bosses: {
           chambers_of_xeric: boss(n(3, 800)), chambers_of_xeric_challenge_mode: boss(n(4, 3) ? n(4, 90) : -1),
           theatre_of_blood: boss(n(5, 600)), theatre_of_blood_hard_mode: boss(-1),

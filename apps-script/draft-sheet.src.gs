@@ -15,8 +15,9 @@
  *
  * The sheet's tabs:
  *   Players   the player pool. You fill in column A (RSN) and column B (CA tier, typed by hand: Wise Old Man doesn't
- *             track Combat Achievements). The script fills columns C to L from Wise Old Man: EHB, Slayer level,
- *             CoX, CM CoX, ToB, HMT, ToA (with Expert), TFA, when they were updated, and a note if a lookup failed.
+ *             track Combat Achievements). The script fills columns C to N from Wise Old Man: EHB, combat level,
+ *             Slayer level, total clue scrolls, CoX, CM CoX, ToB, HMT, ToA (with Expert), TFA, when they were
+ *             updated, and a note if a lookup failed.
  *   Teams     one row per team: name, color, captain. The script writes it; you can fix a name by hand.
  *   Draft     every pick in order: pick number, RSN, team, round, when.
  *   Settings  the pick order and the draft's version number.
@@ -35,8 +36,9 @@ const HEADINGS = {
   history: ['When', 'Change', 'Draft before (for Undo)'],
 };
 const WRONG_WINDOW = 600;   // seconds a wrong passphrase is remembered for, to slow down guessing
-const PLAYER_HEADINGS = ['RSN', 'CA tier', 'EHB', 'Slayer', 'CoX', 'CM CoX', 'ToB', 'HMT', 'ToA', 'TFA', 'Stats updated', 'Stats note'];
-const STAT_KEYS = ['ehb', 'slayer', 'cox', 'cm', 'tob', 'hmt', 'toa', 'tfa'];   // columns C to J
+const PLAYER_HEADINGS = ['RSN', 'CA tier', 'EHB', 'Cmb', 'Slayer', 'Clues', 'CoX', 'CM CoX', 'ToB', 'HMT', 'ToA', 'TFA', 'Stats updated', 'Stats note'];
+const STAT_KEYS = ['ehb', 'cmb', 'slayer', 'clues', 'cox', 'cm', 'tob', 'hmt', 'toa', 'tfa'];   // columns C to L
+const AT_COL = STAT_KEYS.length + 2;   // 0-based index of Stats updated; Stats note is the one after it
 const WOM_URL = 'https://api.wiseoldman.net/v2/players/';
 
 function doGet() {
@@ -128,8 +130,8 @@ function readDraft(book) {
       const n = Number(String(r[i + 2]).replace(/,/g, '').trim());
       if (String(r[i + 2]).trim() !== '' && isFinite(n)) s[k] = n;
     });
-    if (r[10]) s.at = r[10];
-    if (r[11]) s.note = r[11];
+    if (r[AT_COL]) s.at = r[AT_COL];
+    if (r[AT_COL + 1]) s.note = r[AT_COL + 1];
     stats[key] = s;
   });
   const teamRows = cells(book.getSheetByName(TABS.teams), HEADINGS.teams.length);
@@ -242,8 +244,8 @@ function updateStats(book, since, budget) {
     const k = draftKey(r[0]);
     if (!k || seen[k]) return false;
     seen[k] = true;
-    return !r[10] || r[10] < since;
-  }).sort(function (a, b) { return a[10] < b[10] ? -1 : a[10] > b[10] ? 1 : 0; }).map(function (r) { return r[0].trim(); });
+    return !r[AT_COL] || r[AT_COL] < since;
+  }).sort(function (a, b) { return a[AT_COL] < b[AT_COL] ? -1 : a[AT_COL] > b[AT_COL] ? 1 : 0; }).map(function (r) { return r[0].trim(); });
   const start = Date.now(), found = [];
   let wait = 0;
   for (let i = 0; i < due.length && Date.now() - start < budget; i++) {
@@ -281,7 +283,7 @@ function writeStats(tab, found, now) {
       const row = STAT_KEYS.map(function (k) { return s[k] == null ? '' : s[k]; });
       tab.getRange(at + 2, 3, 1, row.length).setValues([row]);
     }
-    tab.getRange(at + 2, 11, 1, 2).setNumberFormat('@').setValues([[now, f.got.note || '']]);
+    tab.getRange(at + 2, AT_COL + 1, 1, 2).setNumberFormat('@').setValues([[now, f.got.note || '']]);
   });
 }
 
@@ -319,9 +321,12 @@ function womLookup(rsn, key, agent) {
   };
   const both = function (a, b) { return a == null && b == null ? null : (a || 0) + (b || 0); };
   const slayer = data.skills && data.skills.slayer;
+  const clues = data.activities && data.activities.clue_scrolls_all;
   return { stats: {
     ehb: Math.round(Number(player.ehb) || 0),
+    cmb: Number(player.combatLevel) > 0 ? Number(player.combatLevel) : null,
     slayer: slayer && slayer.level > 0 ? slayer.level : null,
+    clues: clues && clues.score >= 0 ? clues.score : null,
     cox: kc('chambers_of_xeric'),
     cm: kc('chambers_of_xeric_challenge_mode'),
     tob: kc('theatre_of_blood'),
