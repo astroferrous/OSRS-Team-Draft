@@ -30,8 +30,8 @@ const crown = () => h('span', { class: 'crown', 'aria-hidden': 'true' });
 // The stats each player can have, in the order they're shown. CA tier comes from the sheet; the rest from Wise Old Man.
 const STATS = [
   { key: 'ehb', label: 'EHB', sort: 'EHB' },
-  { key: 'cmb', label: 'Cmb', sort: 'Combat level' },
-  { key: 'slayer', label: 'Slayer', sort: 'Slayer level' },
+  { key: 'cmb', label: 'Cmb', sort: 'combat level', top: 'Highest' },
+  { key: 'slayer', label: 'Slayer', sort: 'Slayer level', top: 'Highest' },
   { key: 'clues', label: 'Clues', sort: 'Clue scrolls' },
   { key: 'cox', label: 'CoX', sort: 'CoX KC' },
   { key: 'cm', label: 'CM', sort: 'CM CoX KC' },
@@ -41,7 +41,7 @@ const STATS = [
   { key: 'tfa', label: 'TFA', sort: 'TFA KC' },
 ];
 const RAIDS = STATS.slice(4);
-const SORTS = [{ key: '', sort: 'Sheet order' }, { key: 'ca', sort: 'CA tier' }].concat(STATS);
+const SORTS = [{ key: '', sort: 'Sheet order' }, { key: 'ca', sort: 'CA tier', top: 'Highest' }].concat(STATS);
 const CA_SHORT = { Easy: 'Easy', Medium: 'Med', Hard: 'Hard', Elite: 'Elite', Master: 'Master', Grandmaster: 'GM' };
 
 const statsOf = rsn => (draft && draft.stats && draft.stats[draftKey(rsn)]) || {};
@@ -343,7 +343,7 @@ function drawPool() {
           h('input', { type: 'search', placeholder: 'Find a player', 'aria-label': 'Find a player', spellcheck: 'false',
             oninput: e => { ui.search = e.target.value; drawPool(); } }),
           h('select', { class: 'sort', 'aria-label': 'Sort the pool', onchange: e => { ui.sort = e.target.value; drawPool(); } },
-            SORTS.map(t => h('option', { value: t.key }, t.key ? 'Most ' + t.sort : t.sort))))),
+            SORTS.map(t => h('option', { value: t.key }, t.key ? (t.top || 'Most') + ' ' + t.sort : t.sort))))),
       h('p', { class: 'pool-hint' }),
       h('ul', { class: 'players' }));
   }
