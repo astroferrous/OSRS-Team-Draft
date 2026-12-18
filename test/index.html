@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Team Draft tests</title>
+<style>body{font:14px/1.4 system-ui,sans-serif;margin:20px;background:#111;color:#ddd}a{color:#ff981f}pre{white-space:pre-wrap}</style>
+<h1>Team Draft tests</h1>
+<p>Runs the real <code>apps-script/draft-sheet.gs</code> against a pretend sheet. <a href="site.html">Open the site against the pretend sheet</a>.</p>
+<pre id="out">Running…</pre>
+<script src="pretend-sheet.js"></script>
+<script>
+(async () => {
+  const out = [];
+  let failures = 0;
+  const check = (name, pass, detail = '') => {
+    out.push((pass ? '✔ ' : '✘ ') + name + (pass ? '' : '  → ' + (typeof detail === 'string' ? detail : JSON.stringify(detail))));
+    if (!pass) failures++;
+  };
+  try {
+    const book = pretendBook();
+    const gs = await loadSheetScript(book, '../apps-script/draft-sheet.gs');
+    const pass = PRETEND_PASS;
+    const post = request => callPost(gs, request);
+    const tab = name => book.getSheetByName(name);
+    const rows = name => (tab(name) ? tab(name).d.slice(1).filter(r => r.some(v => v !== '')) : []);
+
+    // The built file must carry the current rules.
+    const rules = (await (await fetch('../js/rules.js', { cache: 'no-store' })).text()).replace("'use strict';\n", '');
+    check('draft-sheet.gs has the current js/rules.js (run python apps-script/build.py if not)', gs.source.replace(/\r/g, '').endsWith(rules.replace(/\r/g, '')));
+
+    // An empty sheet.
+    let view = callGet(gs);
+    check('doGet works on an empty sheet', view.ok && view.teams.length === 4 && view.players.length === 0 && view.picks.length === 0, view);
+    check('a fresh draft is snake order', view.order === 'snake', view.order);
+
+    book.setPlayers(['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', '12-34', 'Iron_Man', 'alpha', '']);
+    view = callGet(gs);
+    check('doGet lists the Players tab', view.players.length === 11 && view.players[0] === 'Alpha', view.players);
+
+    // Passphrases.
+    let answer = post({ action: 'pick', rsn: 'Alpha', pass: 'guess', version: 0 });
+    check('a wrong passphrase is refused and signs out', !answer.ok && answer.signedOut && !answer.picks, answer);
+    check('a wrong passphrase waits a second', gs.env.sleeps.join() === '1000', gs.env.sleeps);
+    post({ action: 'login', pass: 'guess 2' });
+    check('each wrong guess waits longer', gs.env.sleeps.join() === '1000,2000', gs.env.sleeps);
+    check('wrong passphrases write nothing', !tab('Draft') && !tab('Teams'));
+    answer = post({ action: 'login', pass: ' ' + pass + ' ' });
+    check('the right passphrase signs in (spaces at the ends ignored)', answer.ok && Array.isArray(answer.picks), answer);
+    check('the right passphrase never waits', gs.env.sleeps.length === 2, gs.env.sleeps);
+    check('no answer contains the passphrase', !JSON.stringify([view, answer]).includes(pass));
+    answer = post({ action: 'login', pass: 'PRETEND PASSPHRASE' });
+    check('passphrases are case sensitive', !answer.ok && answer.signedOut, answer);
+
+    // Snake picks.
+    let version = post({ action: 'login', pass }).version;
+    const pick = (rsn, extra) => {
+      const a = post(Object.assign({ action: 'pick', rsn, pass, version }, extra));
+      if (a.version != null) version = a.version;
+      return a;
+    };
+    ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot'].forEach(n => pick(n));
+    view = callGet(gs);
+    check('snake order: 1 2 3 4 4 3', view.picks.map(p => p.team).join() === '0,1,2,3,3,2', view.picks);
+    check('the Draft tab has one row per pick', rows('Draft').length === 6 && rows('Draft')[4][1] === 'Echo' && rows('Draft')[4][2] === '4' && rows('Draft')[4][4] === '2', rows('Draft'));
+    check('the History tab is hidden', tab('History').isSheetHidden());
+    check('each change bumps the version', view.version === 6, view.version);
+    answer = pick('alpha');
+    check('a player can\'t be picked twice (any case)', !answer.ok && /already on/.test(answer.error), answer);
+    answer = pick('Iron Man');
+    check('Iron Man matches Iron_Man', answer.ok && answer.picks[6].rsn === 'Iron_Man' && answer.picks[6].team === 1, answer);
+    answer = pick('Nobody');
+    check('a name not in the pool is refused', !answer.ok && /isn't in the player pool/.test(answer.error), answer);
+    answer = pick('12-34');
+    check('a name like 12-34 stays text', answer.ok && rows('Draft')[7][1] === '12-34', rows('Draft')[7]);
+
+    // Someone else changed it first.
+    answer = post({ action: 'pick', rsn: 'Golf', pass, version: version - 1 });
+    check('a change against an old version is refused and sends the latest', !answer.ok && answer.stale && answer.version === version && answer.picks.length === 8, answer);
+
+    // Move and back to the pool.
+    answer = post({ action: 'move', rsn: 'Alpha', team: 3, pass, version });
+    version = answer.version;
+    check('move changes a player\'s team and keeps their pick number', answer.ok && answer.picks[0].rsn === 'Alpha' && answer.picks[0].team === 3, answer);
+    answer = post({ action: 'unpick', rsn: 'Bravo', pass, version });
+    version = answer.version;
+    check('back to the pool removes the pick', answer.ok && !answer.picks.some(p => p.rsn === 'Bravo') && answer.picks.length === 7, answer);
+
+    // Undo.
+    answer = post({ action: 'undo', pass, version });
+    version = answer.version;
+    check('undo brings Bravo back', answer.ok && answer.picks[1].rsn === 'Bravo' && answer.done === 'Undid: Bravo back to the pool', answer);
+    answer = post({ action: 'undo', pass, version });
+    version = answer.version;
+    check('undo again moves Alpha back', answer.ok && answer.picks[0].team === 0 && /Alpha moved/.test(answer.done), answer);
+    check('the view says what Undo will reverse next', answer.undo === '12-34 to Hammerheads', answer.undo);
+
+    // Reset and undo it.
+    answer = post({ action: 'reset', pass, version });
+    version = answer.version;
+    check('reset clears the picks', answer.ok && answer.picks.length === 0 && rows('Draft').length === 0, answer);
+    answer = post({ action: 'undo', pass, version });
+    version = answer.version;
+    check('undo after reset brings every pick back', answer.ok && answer.picks.length === 8, answer);
+
+    // Teams, captains and team count.
+    const teams = (n, extra = {}) => Array.from({ length: n }, (_, k) => Object.assign({ name: 'Team ' + (k + 1), color: '#112233', captain: '' }, extra[k] || {}));
+    answer = post({ action: 'teams', teams: teams(3, { 0: { captain: 'Golf', name: '=HYPERLINK("x")' }, 1: { color: 'red' } }), pass, version });
+    version = answer.version;
+    check('fewer teams sends their players back to the pool', answer.ok && answer.teams.length === 3 && !answer.picks.some(p => p.team > 2) && /back to the pool/.test(answer.done), answer);
+    check('a name that looks like a formula is cleaned', answer.teams[0].name === 'HYPERLINK("x")' && !tab('Teams').formulaWritten, answer.teams[0]);
+    check('a bad color keeps the old one', /^#[0-9a-f]{6}$/.test(answer.teams[1].color) && answer.teams[1].color !== 'red', answer.teams[1]);
+    check('the Teams tab has a row per team', rows('Teams').length === 3 && rows('Teams')[0][3] === 'Golf', rows('Teams'));
+    answer = pick('Golf');
+    check('a captain can\'t be drafted', !answer.ok && /captain/.test(answer.error), answer);
+    answer = post({ action: 'teams', teams: teams(3, { 1: { captain: 'Charlie' } }), pass, version });
+    check('a drafted player can\'t become a captain', !answer.ok && /back to the pool/.test(answer.error), answer);
+    answer = post({ action: 'teams', teams: teams(3, { 0: { captain: 'Hotel' }, 1: { captain: 'hotel' } }), pass, version });
+    check('one captain can\'t lead two teams', !answer.ok && /two teams/.test(answer.error), answer);
+    answer = post({ action: 'teams', teams: teams(1), pass, version });
+    check('at least two teams', !answer.ok, answer);
+    answer = post({ action: 'teams', teams: teams(13), pass, version });
+    check('at most twelve teams', !answer.ok, answer);
+
+    // Pick orders.
+    answer = post({ action: 'order', order: 'free', pass, version });
+    version = answer.version;
+    check('the pick order can change', answer.ok && answer.order === 'free' && rows('Settings')[0][1] === 'Free pick', answer);
+    answer = pick('Hotel');
+    check('free pick needs a team', !answer.ok && /Choose a team/.test(answer.error), answer);
+    answer = pick('Hotel', { team: 2 });
+    check('free pick drafts to the team asked for', answer.ok && answer.picks[answer.picks.length - 1].team === 2, answer);
+    answer = post({ action: 'order', order: 'round', pass, version });
+    version = answer.version;
+    check('round robin goes back to the first team each round', answer.ok && answer.order === 'round', answer);
+
+    // Hand edits in the sheet.
+    tab('Teams').d[1][1] = 'Renamed By Hand';
+    view = callGet(gs);
+    check('renaming a team in the sheet keeps its players', view.teams[0].name === 'Renamed By Hand' && view.picks.some(p => p.team === 0), view);
+    check('the Settings tab keeps the pick order', view.order === 'round', view.order);
+
+    // Missing passphrase and bad requests.
+    const noPhrase = await loadSheetScript(book, '../apps-script/draft-sheet.gs', { EDIT_PASSPHRASE: '' });
+    answer = callPost(noPhrase, { action: 'login', pass: '' });
+    check('no EDIT_PASSPHRASE means nobody can edit', !answer.ok && /EDIT_PASSPHRASE/.test(answer.error), answer);
+    answer = JSON.parse(gs.doPost({ postData: { contents: 'not json' } }).text);
+    check('a garbled request gets an error, not a crash', !answer.ok && answer.error, answer);
+    answer = post({ action: 'explode', pass, version });
+    check('an unknown change is refused', !answer.ok && /Unknown/.test(answer.error), answer);
+
+    // History is kept to its limit.
+    for (let k = 0; k < 205; k++) {
+      answer = post({ action: 'order', order: k % 2 ? 'round' : 'snake', pass, version });
+      version = answer.version;
+    }
+    check('History keeps the last 200 changes', rows('History').length === 200, rows('History').length);
+  } catch (error) {
+    check('the tests ran to the end', false, error.stack || String(error));
+  }
+  out.unshift(failures ? failures + ' failed' : 'All ' + out.length + ' passed');
+  document.getElementById('out').textContent = out.join('\n');
+  document.title = (failures ? '✘ ' : '✔ ') + document.title;
+})();
+</script>

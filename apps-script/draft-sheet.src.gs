@@ -1,0 +1,182 @@
+/**
+ * Team Draft: the sheet's side.
+ *
+ * Paste apps-script/draft-sheet.gs (not this .src.gs file) into the draft sheet's Extensions > Apps Script, as the
+ * only file. See README.md for the full steps. In short:
+ *   1. Project Settings > Script properties: add EDIT_PASSPHRASE. Type the phrase there yourself; it never goes in
+ *      the repo or the website.
+ *   2. Deploy > New deployment > Web app. Execute as: Me. Who has access: Anyone.
+ *   3. Copy the Web app URL (it ends in /exec) into sheetUrl in js/config.js.
+ * After changing the code, use Deploy > Manage deployments > Edit > Version: New version, so the URL stays the same.
+ *
+ * The sheet's tabs:
+ *   Players   the player pool: RSNs in column A, under a heading in row 1. You fill this in.
+ *   Teams     one row per team: name, color, captain. The script writes it; you can fix a name by hand.
+ *   Draft     every pick in order: pick number, RSN, team, round, when.
+ *   Settings  the pick order and the draft's version number.
+ *   History   (hidden) what Undo steps back through.
+ *
+ * Anyone with the Web app URL can read the draft (doGet). Changing it (doPost) needs EDIT_PASSPHRASE.
+ *
+ * Don't edit draft-sheet.gs directly: it's built from this file and js/rules.js by  python apps-script/build.py
+ */
+
+const TABS = { players: 'Players', teams: 'Teams', draft: 'Draft', settings: 'Settings', history: 'History' };
+const HEADINGS = {
+  teams: ['Team', 'Name', 'Color', 'Captain'],
+  draft: ['Pick', 'RSN', 'Team', 'Team name', 'Round', 'Picked at'],
+  settings: ['Setting', 'Value'],
+  history: ['When', 'Change', 'Draft before (for Undo)'],
+};
+const WRONG_WINDOW = 600;   // seconds a wrong passphrase is remembered for, to slow down guessing
+
+function doGet() {
+  try {
+    const book = SpreadsheetApp.getActive();
+    return reply(draftView(readDraft(book), readSetting(book, 'Updated')));
+  } catch (err) {
+    return reply({ ok: false, error: 'The draft sheet couldn\'t be read: ' + (err && err.message || err) });
+  }
+}
+
+function doPost(e) {
+  let request;
+  try {
+    request = JSON.parse(e.postData.contents);
+  } catch (err) {
+    return reply({ ok: false, error: 'That request couldn\'t be read.' });
+  }
+  try {
+    return reply(handle(SpreadsheetApp.getActive(), request));
+  } catch (err) {
+    return reply({ ok: false, error: 'The draft sheet script failed: ' + (err && err.message || err) });
+  }
+}
+
+function reply(body) {
+  return ContentService.createTextOutput(JSON.stringify(body)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function handle(book, request) {
+  const phrase = String(PropertiesService.getScriptProperties().getProperty('EDIT_PASSPHRASE') || '').trim();
+  if (!phrase) return { ok: false, error: 'The draft has no editor passphrase yet. Add EDIT_PASSPHRASE in the script\'s Script properties.' };
+  if (!samePhrase(request.pass, phrase)) {
+    // Each wrong guess in the last 10 minutes adds a second to the wait (up to 10), before the lock is taken,
+    // so guessing is slow but the real editor, who knows the phrase, is never held up.
+    const cache = CacheService.getScriptCache();
+    const wrong = Number(cache.get('wrong') || 0) + 1;
+    cache.put('wrong', String(wrong), WRONG_WINDOW);
+    Utilities.sleep(Math.min(10, wrong) * 1000);
+    return { ok: false, signedOut: true, error: 'That passphrase isn\'t right.' };
+  }
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(20000)) return { ok: false, error: 'The draft is busy. Try again in a moment.' };
+  try {
+    const cur = readDraft(book);
+    if (request.action === 'login') return draftView(cur, readSetting(book, 'Updated'));
+    const now = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), 'yyyy-MM-dd HH:mm:ss');
+    const done = draftServe(cur, request, now);
+    if (done.error) {
+      return Object.assign(draftView(cur, readSetting(book, 'Updated')), { ok: false, stale: !!done.stale, error: done.error });
+    }
+    writeDraft(book, done.save, now);
+    SpreadsheetApp.flush();
+    return Object.assign(draftView(readDraft(book), now), { done: done.summary });
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+// The same phrase, ignoring spaces at the ends. Compares every character so a near miss takes as long as a far one.
+function samePhrase(given, phrase) {
+  const a = String(given == null ? '' : given).trim();
+  let diff = a.length ^ phrase.length;
+  for (let i = 0; i < phrase.length; i++) diff |= (a.charCodeAt(i) || 0) ^ phrase.charCodeAt(i);
+  return diff === 0;
+}
+
+// ------------------------------------------------------------------ reading
+
+// { state, players, version, undo } from the tabs. Missing tabs read as a fresh draft.
+function readDraft(book) {
+  const players = cells(book.getSheetByName(TABS.players), 1).map(function (r) { return r[0].trim(); }).filter(String);
+  const teamRows = cells(book.getSheetByName(TABS.teams), HEADINGS.teams.length);
+  const fresh = draftNew(4);
+  const teams = teamRows.filter(function (r) { return r[1].trim(); }).slice(0, DRAFT.maxTeams).map(function (r, k) {
+    const color = r[2].trim().toLowerCase();
+    return { name: r[1].trim(), color: /^#[0-9a-f]{6}$/.test(color) ? color : draftDefaultTeam(k).color, captain: r[3].trim() };
+  });
+  const state = { teams: teams.length >= DRAFT.minTeams ? teams : fresh.teams, order: 'snake', picks: [] };
+  const order = readSetting(book, 'Pick order');
+  Object.keys(DRAFT.orders).forEach(function (k) { if (draftKey(DRAFT.orders[k]) === draftKey(order)) state.order = k; });
+  // A pick's team is the number in the Team column, so renaming a team by hand doesn't break the draft.
+  cells(book.getSheetByName(TABS.draft), HEADINGS.draft.length).forEach(function (r) {
+    const team = Number(r[2]) - 1;
+    if (r[1].trim() && team >= 0 && team < state.teams.length) state.picks.push({ rsn: r[1].trim(), team: team, at: r[5] });
+  });
+  const history = book.getSheetByName(TABS.history);
+  let undo = null;
+  if (history && history.getLastRow() > 1) {
+    const last = history.getRange(history.getLastRow(), 1, 1, 3).getDisplayValues()[0];
+    try { undo = { summary: last[1], state: JSON.parse(last[2]) }; } catch (err) { undo = null; }
+  }
+  return { state: state, players: players, version: Number(readSetting(book, 'Version')) || 0, undo: undo };
+}
+
+// The rows under the heading, as text.
+function cells(tab, width) {
+  if (!tab || tab.getLastRow() < 2) return [];
+  return tab.getRange(2, 1, tab.getLastRow() - 1, width).getDisplayValues();
+}
+
+function readSetting(book, name) {
+  const row = cells(book.getSheetByName(TABS.settings), 2).find(function (r) { return r[0].trim() === name; });
+  return row ? row[1] : '';
+}
+
+// ------------------------------------------------------------------ writing
+
+function writeDraft(book, save, now) {
+  const state = save.state;
+  const teams = tab(book, TABS.teams, HEADINGS.teams);
+  replaceRows(teams, HEADINGS.teams.length, state.teams.map(function (t, k) { return [String(k + 1), t.name, t.color, t.captain]; }));
+  if (state.teams.length) teams.getRange(2, 3, state.teams.length, 1).setBackgrounds(state.teams.map(function (t) { return [t.color]; }));
+
+  replaceRows(tab(book, TABS.draft, HEADINGS.draft), HEADINGS.draft.length, state.picks.map(function (p, k) {
+    return [String(k + 1), p.rsn, String(p.team + 1), state.teams[p.team].name, String(draftRound(state, k)), p.at || ''];
+  }));
+
+  replaceRows(tab(book, TABS.settings, HEADINGS.settings), 2, [
+    ['Pick order', DRAFT.orders[state.order]],
+    ['Version', String(save.version)],
+    ['Updated', now],
+  ]);
+
+  const history = tab(book, TABS.history, HEADINGS.history);
+  if (!history.isSheetHidden()) history.hideSheet();
+  if (save.pop && history.getLastRow() > 1) history.deleteRow(history.getLastRow());
+  if (save.push) {
+    const r = history.getLastRow() + 1;
+    history.getRange(r, 1, 1, 3).setNumberFormat('@').setValues([[now, save.push.summary, JSON.stringify(save.push.state)]]);
+    if (history.getLastRow() - 1 > DRAFT.keepHistory) history.deleteRows(2, history.getLastRow() - 1 - DRAFT.keepHistory);
+  }
+}
+
+// Clears the rows under the heading and writes these instead, as plain text so Sheets doesn't turn a name like
+// 10-4 into a date.
+function replaceRows(sheet, width, rows) {
+  if (sheet.getLastRow() > 1) sheet.getRange(2, 1, sheet.getLastRow() - 1, width).clearContent().setBackground(null);
+  if (rows.length) sheet.getRange(2, 1, rows.length, width).setNumberFormat('@').setValues(rows);
+}
+
+function tab(book, name, headings) {
+  let sheet = book.getSheetByName(name);
+  if (!sheet) {
+    sheet = book.insertSheet(name);
+    sheet.getRange(1, 1, 1, headings.length).setValues([headings]).setFontWeight('bold');
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+// ------------------------------------------------------------------ the draft rules, copied from js/rules.js
