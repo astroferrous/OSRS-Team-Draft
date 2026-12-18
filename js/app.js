@@ -31,16 +31,16 @@ const crown = () => h('span', { class: 'crown', 'aria-hidden': 'true' });
 const STATS = [
   { key: 'ehb', label: 'EHB', sort: 'EHB' },
   { key: 'cmb', label: 'Cmb', sort: 'combat level', top: 'Highest' },
+  { key: 'cox', label: 'CoX', sort: 'CoX KC', raid: true },
+  { key: 'cm', label: 'CM', sort: 'CM CoX KC', raid: true },
+  { key: 'tob', label: 'ToB', sort: 'ToB KC', raid: true },
+  { key: 'hmt', label: 'HMT', sort: 'HMT KC', raid: true },
+  { key: 'toa', label: 'ToA', sort: 'ToA KC', raid: true },
+  { key: 'tfa', label: 'TFA', sort: 'TFA KC', raid: true },
   { key: 'slayer', label: 'Slayer', sort: 'Slayer level', top: 'Highest' },
   { key: 'clues', label: 'Clues', sort: 'Clue scrolls' },
-  { key: 'cox', label: 'CoX', sort: 'CoX KC' },
-  { key: 'cm', label: 'CM', sort: 'CM CoX KC' },
-  { key: 'tob', label: 'ToB', sort: 'ToB KC' },
-  { key: 'hmt', label: 'HMT', sort: 'HMT KC' },
-  { key: 'toa', label: 'ToA', sort: 'ToA KC' },
-  { key: 'tfa', label: 'TFA', sort: 'TFA KC' },
 ];
-const RAIDS = STATS.slice(4);
+const RAIDS = STATS.filter(t => t.raid);
 const SORTS = [{ key: '', sort: 'Sheet order' }, { key: 'ca', sort: 'CA tier', top: 'Highest' }].concat(STATS);
 const CA_SHORT = { Easy: 'Easy', Medium: 'Med', Hard: 'Hard', Elite: 'Elite', Master: 'Master', Grandmaster: 'GM' };
 
@@ -435,11 +435,11 @@ function teamTotals(members) {
   const ca = all.filter(s => s.ca);
   const caAvg = ca.length ? CA_TIERS[Math.round(ca.reduce((n, s) => n + CA_TIERS.indexOf(s.ca), 0) / ca.length)] : '';
   return h('footer', { class: 'totals' },
-    h('p', {}, h('span', {}, 'Total EHB ', h('b', {}, number(sum('ehb')))), h('span', {}, 'Avg Cmb ', h('b', {}, number(avg('cmb')))),
-      h('span', {}, 'Avg Slayer ', h('b', {}, number(avg('slayer')))), caAvg ? h('span', {}, 'Avg CA ', h('b', {}, caAvg)) : '',
+    h('p', {}, h('span', {}, 'Total EHB ', h('b', {}, number(sum('ehb')))), caAvg ? h('span', {}, 'Avg CA ', h('b', {}, caAvg)) : '',
       h('span', { title: 'Grandmaster Combat Achievements' }, 'GMs ', h('b', {}, number(all.filter(s => s.ca === 'Grandmaster').length)))),
-    h('p', { class: 'raids' }, h('span', {}, 'Clues ', h('b', {}, number(sum('clues')))),
-      RAIDS.map(t => h('span', {}, t.label + ' ', h('b', {}, number(sum(t.key)))))));
+    h('p', { class: 'raids' }, h('span', {}, 'Avg Cmb ', h('b', {}, number(avg('cmb')))),
+      RAIDS.map(t => h('span', {}, t.label + ' ', h('b', {}, number(sum(t.key))))),
+      h('span', {}, 'Avg Slayer ', h('b', {}, number(avg('slayer')))), h('span', {}, 'Clues ', h('b', {}, number(sum('clues'))))));
 }
 
 function drawLog() {
