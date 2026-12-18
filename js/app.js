@@ -25,6 +25,43 @@ function patch(node, key, build) {
 
 const crown = () => h('span', { class: 'crown', 'aria-hidden': 'true' });
 
+// ---------------------------------------------------------------- player stats
+
+// The stats each player can have, in the order they're shown. CA tier comes from the sheet; the rest from Wise Old Man.
+const STATS = [
+  { key: 'ehb', label: 'EHB', sort: 'EHB' },
+  { key: 'slayer', label: 'Slayer', sort: 'Slayer level' },
+  { key: 'cox', label: 'CoX', sort: 'CoX KC' },
+  { key: 'cm', label: 'CM', sort: 'CM CoX KC' },
+  { key: 'tob', label: 'ToB', sort: 'ToB KC' },
+  { key: 'hmt', label: 'HMT', sort: 'HMT KC' },
+  { key: 'toa', label: 'ToA', sort: 'ToA KC' },
+  { key: 'tfa', label: 'TFA', sort: 'TFA KC' },
+];
+const RAIDS = STATS.slice(2);
+const SORTS = [{ key: '', sort: 'Sheet order' }, { key: 'ca', sort: 'CA tier' }].concat(STATS);
+const CA_SHORT = { Easy: 'Easy', Medium: 'Med', Hard: 'Hard', Elite: 'Elite', Master: 'Master', Grandmaster: 'GM' };
+
+const statsOf = rsn => (draft && draft.stats && draft.stats[draftKey(rsn)]) || {};
+const number = n => (n == null ? '–' : Math.round(n).toLocaleString('en-US'));
+const statValue = (rsn, key) => {
+  const s = statsOf(rsn);
+  return key === 'ca' ? (s.ca ? CA_TIERS.indexOf(s.ca) + 1 : null) : (s[key] == null ? null : s[key]);
+};
+const anyStats = () => !!draft && Object.values(draft.stats || {}).some(s => Object.keys(s).some(k => k !== 'at' && k !== 'note'));
+
+function caBadge(rsn) {
+  const ca = statsOf(rsn).ca;
+  return ca ? h('span', { class: 'ca ca-' + ca.toLowerCase(), title: ca + ' Combat Achievements' }, CA_SHORT[ca]) : '';
+}
+
+// One line of small stats under a player's name.
+function statLine(rsn) {
+  const s = statsOf(rsn);
+  if (s.note && !STATS.some(t => s[t.key] != null)) return h('span', { class: 'stats note' }, s.note);
+  return h('span', { class: 'stats' }, STATS.slice(1).map(t => h('span', {}, t.label + ' ', h('b', {}, number(s[t.key])))));
+}
+
 // ---------------------------------------------------------------- state
 
 let draft = null;           // the latest draft from the sheet
@@ -39,6 +76,8 @@ const ui = {
   target: 0,                // in free pick, the team players are drafted to
   message: null,            // { text, error } after a change
   search: '',
+  sort: '',                 // the pool's sort: '' for the sheet's order, or a stat key
+  statsRun: null,           // { since, done, left } while Update stats is running
 };
 
 const onClock = () => (draft ? draftOnClock(draft) : null);
@@ -86,6 +125,35 @@ function signOut() {
   Pass.clear();
   Object.assign(ui, { editor: false, signingIn: false, setup: null, message: null });
   draw();
+}
+
+// Looks players up on Wise Old Man, a batch at a time, until every player is done.
+async function updateStats() {
+  if (ui.sending || ui.statsRun) return;
+  ui.statsRun = { since: '', done: 0, left: 0 };
+  ui.message = { text: 'Updating stats from Wise Old Man…' };
+  draw();
+  try {
+    for (let round = 0; round < 60 && ui.statsRun && ui.editor; round++) {
+      const answer = await sendChange({ action: 'stats', pass: Pass.get(), since: ui.statsRun.since });
+      if (answer.signedOut) { signOut(); ui.message = { text: answer.error, error: true }; break; }
+      if (Array.isArray(answer.picks)) { draft = answer; rememberDraft(answer); }
+      if (!answer.ok || !answer.statsRun) { ui.message = { text: answer.error || 'The stats couldn\'t be updated.', error: true }; break; }
+      const run = answer.statsRun;
+      ui.statsRun.since = run.since;
+      ui.statsRun.done += run.updated;
+      ui.statsRun.left = run.left;
+      if (!run.left) { ui.message = { text: 'Stats updated for ' + ui.statsRun.done + (ui.statsRun.done === 1 ? ' player.' : ' players.') }; break; }
+      ui.message = { text: 'Updated ' + ui.statsRun.done + ', ' + run.left + ' to go' + (run.wait ? '. Wise Old Man asked for a pause, so the next batch starts in ' + run.wait + ' seconds.' : '…') };
+      draw();
+      if (run.wait) await new Promise(r => setTimeout(r, run.wait * 1000));
+    }
+  } catch (error) {
+    ui.message = { text: 'Couldn\'t reach the sheet: ' + error.message + '. Stats saved so far are kept.', error: true };
+  } finally {
+    ui.statsRun = null;
+    draw();
+  }
 }
 
 function pickPlayer(rsn) {
@@ -194,7 +262,7 @@ function drawEditor() {
     if (panel.dataset.key !== 'setup') { panel.dataset.key = 'setup'; drawSetup(); }
     return;
   }
-  const key = JSON.stringify([draft.undo, draft.order, draft.picks.length, ui.sending, ui.message]);
+  const key = JSON.stringify([draft.undo, draft.order, draft.picks.length, ui.sending, ui.message, !!ui.statsRun]);
   patch(panel, key, () => [
     h('div', { class: 'toolbar' },
       h('span', { class: 'who' }, 'Editing'),
@@ -204,6 +272,7 @@ function drawEditor() {
         h('select', { disabled: ui.sending, onchange: e => change({ action: 'order', order: e.target.value }) },
           Object.entries(DRAFT.orders).map(([k, name]) => h('option', { value: k, selected: k === draft.order }, name)))),
       h('button', { type: 'button', class: 'btn', disabled: ui.sending, onclick: openSetup }, 'Teams'),
+      h('button', { type: 'button', class: 'btn', disabled: ui.sending || !!ui.statsRun, title: 'Look every player up on Wise Old Man', onclick: updateStats }, ui.statsRun ? 'Updating…' : 'Update stats'),
       h('button', { type: 'button', class: 'btn danger', disabled: ui.sending || !draft.picks.length, onclick: () => {
         if (confirm('Send all ' + draft.picks.length + ' drafted players back to the pool? Teams and captains stay. Undo can bring the picks back.')) change({ action: 'reset' });
       } }, 'Reset draft'),
@@ -268,8 +337,11 @@ function drawPool() {
     box.dataset.ready = '1';
     box.replaceChildren(
       h('div', { class: 'pool-head' }, h('h2', {}, 'Player pool ', h('span', { class: 'count' })),
-        h('input', { type: 'search', placeholder: 'Find a player', 'aria-label': 'Find a player', spellcheck: 'false',
-          oninput: e => { ui.search = e.target.value; drawPool(); } })),
+        h('div', { class: 'pool-tools' },
+          h('input', { type: 'search', placeholder: 'Find a player', 'aria-label': 'Find a player', spellcheck: 'false',
+            oninput: e => { ui.search = e.target.value; drawPool(); } }),
+          h('select', { class: 'sort', 'aria-label': 'Sort the pool', onchange: e => { ui.sort = e.target.value; drawPool(); } },
+            SORTS.map(t => h('option', { value: t.key }, t.key ? 'Most ' + t.sort : t.sort))))),
       h('p', { class: 'pool-hint' }),
       h('ul', { class: 'players' }));
   }
@@ -277,31 +349,46 @@ function drawPool() {
   const hint = !ui.editor ? '' : clock ? 'Click a player to draft them to ' + teamName(clock.team) + '.' : 'Click a player to draft them to ' + teamName(ui.target) + '.';
   box.querySelector('.pool-hint').textContent = hint;
   const wanted = draftKey(ui.search);
-  const shown = wanted ? players.filter(p => draftKey(p).includes(wanted)) : players;
+  let shown = wanted ? players.filter(p => draftKey(p).includes(wanted)) : players;
+  if (ui.sort) {
+    // Highest first; players without the stat go last, in the sheet's order.
+    shown = shown.map((rsn, k) => ({ rsn, k, v: statValue(rsn, ui.sort) }))
+      .sort((a, b) => (b.v == null ? -1 : b.v) - (a.v == null ? -1 : a.v) || a.k - b.k).map(p => p.rsn);
+  }
   const team = clock ? clock.team : ui.target;
-  patch(box.querySelector('.players'), JSON.stringify([shown, ui.editor, ui.sending, team, draft.teams[team]]), () => {
+  const withStats = anyStats();
+  box.classList.toggle('with-stats', withStats);
+  patch(box.querySelector('.players'), JSON.stringify([shown, ui.editor, ui.sending, team, draft.teams[team], withStats && shown.map(statsOf)]), () => {
     if (!draft.players.length) return h('li', { class: 'empty' }, 'No players yet. Add RSNs to the Players tab of the sheet.');
     if (!players.length) return h('li', { class: 'empty' }, 'Everyone has been drafted.');
     if (!shown.length) return h('li', { class: 'empty' }, 'No player matches "' + ui.search + '".');
+    const inside = rsn => [
+      h('span', { class: 'top' }, h('span', { class: 'rsn' }, rsn), caBadge(rsn),
+        withStats ? h('span', { class: 'ehb', title: 'Efficient hours bossed' }, number(statsOf(rsn).ehb), h('small', {}, ' EHB')) : ''),
+      withStats ? statLine(rsn) : ''];
     return shown.map(rsn => h('li', {}, ui.editor
-      ? h('button', { type: 'button', class: 'player', disabled: ui.sending, style: teamStyle(team), title: 'Draft ' + rsn + ' to ' + teamName(team), onclick: () => pickPlayer(rsn) }, rsn)
-      : h('span', { class: 'player' }, rsn)));
+      ? h('button', { type: 'button', class: 'player', disabled: ui.sending, style: teamStyle(team), title: 'Draft ' + rsn + ' to ' + teamName(team), onclick: () => pickPlayer(rsn) }, inside(rsn))
+      : h('span', { class: 'player' }, inside(rsn))));
   });
 }
 
 function drawTeams() {
   const clock = onClock();
-  const key = JSON.stringify([draft.teams, draft.picks, ui.editor, ui.sending, clock && clock.team, draft.order]);
+  const withStats = anyStats();
+  const key = JSON.stringify([draft.teams, draft.picks, ui.editor, ui.sending, clock && clock.team, draft.order, withStats && draft.stats]);
   patch($('#teams'), key, () => draft.teams.map((t, k) => {
     const picks = draft.picks.map((p, n) => Object.assign({ n: n + 1 }, p)).filter(p => p.team === k);
     const size = picks.length + (t.captain ? 1 : 0);
+    const members = (t.captain ? [t.captain] : []).concat(picks.map(p => p.rsn));
     return h('section', { class: 'panel team' + (clock && clock.team === k ? ' up' : ''), style: teamStyle(k), 'aria-label': t.name },
       h('header', {}, h('h3', {}, t.name), h('span', { class: 'size' }, size + (size === 1 ? ' player' : ' players'))),
       h('ol', {},
-        t.captain ? h('li', { class: 'captain' }, crown(), h('span', { class: 'rsn' }, t.captain), h('span', { class: 'tag' }, 'Captain')) : '',
+        t.captain ? h('li', { class: 'captain' }, crown(), h('span', { class: 'rsn' }, t.captain), caBadge(t.captain),
+          withStats ? h('span', { class: 'ehb' }, number(statsOf(t.captain).ehb)) : h('span', { class: 'tag' }, 'Captain')) : '',
         picks.map(p => h('li', { class: !firstDraw && !seen.has(draftKey(p.rsn)) ? 'fresh' : '' },
           h('span', { class: 'n' }, '#' + p.n),
-          h('span', { class: 'rsn' }, p.rsn),
+          h('span', { class: 'rsn' }, p.rsn), caBadge(p.rsn),
+          withStats ? h('span', { class: 'ehb', title: 'EHB' }, number(statsOf(p.rsn).ehb)) : '',
           ui.editor ? h('select', { class: 'move', disabled: ui.sending, 'aria-label': 'Move ' + p.rsn, onchange: e => {
             const to = e.target.value;
             if (to === 'pool') change({ action: 'unpick', rsn: p.rsn });
@@ -309,8 +396,25 @@ function drawTeams() {
           } }, h('option', { value: '' }, 'Move'),
             draft.teams.map((o, j) => (j === k ? '' : h('option', { value: j }, 'To ' + o.name))),
             h('option', { value: 'pool' }, 'Back to pool')) : '')),
-        !picks.length && !t.captain ? h('li', { class: 'empty' }, 'No players yet') : ''));
+        !picks.length && !t.captain ? h('li', { class: 'empty' }, 'No players yet') : ''),
+      withStats && members.length ? teamTotals(members) : '');
   }));
+}
+
+// A team's averages and raid totals, so everyone can see how balanced the teams are.
+function teamTotals(members) {
+  const all = members.map(statsOf);
+  const sum = key => (all.some(s => s[key] != null) ? all.reduce((n, s) => n + (s[key] || 0), 0) : null);
+  const avg = key => {
+    const has = all.filter(s => s[key] != null);
+    return has.length ? sum(key) / has.length : null;
+  };
+  const ca = all.filter(s => s.ca);
+  const caAvg = ca.length ? CA_TIERS[Math.round(ca.reduce((n, s) => n + CA_TIERS.indexOf(s.ca), 0) / ca.length)] : '';
+  return h('footer', { class: 'totals' },
+    h('p', {}, h('span', {}, 'Total EHB ', h('b', {}, number(sum('ehb')))), h('span', {}, 'Avg Slayer ', h('b', {}, number(avg('slayer')))),
+      caAvg ? h('span', {}, 'Avg CA ', h('b', {}, caAvg)) : ''),
+    h('p', { class: 'raids' }, RAIDS.map(t => h('span', {}, t.label + ' ', h('b', {}, number(sum(t.key)))))));
 }
 
 function drawLog() {

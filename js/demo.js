@@ -13,13 +13,43 @@ const DEMO_PLAYERS = [
   'Sir Pinchy', 'Plank Walker', 'Bilge Rat', 'Low Tide', 'Wet Willy', 'Ray Charles', 'Cod Father',
 ];
 
+// Made-up stats, the same every time for the same name. The captains are in the pool's sheet too, as they would be.
+function demoStats(names, now) {
+  const stats = {};
+  names.forEach(name => {
+    let seed = 2166136261;
+    for (const c of name) seed = Math.imul(seed ^ c.charCodeAt(0), 16777619);
+    // A small hash of the name and k, from 0 up to max.
+    const roll = (max, k) => {
+      let t = (seed + Math.imul(k + 1, 0x9e3779b9)) >>> 0;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * max);
+    };
+    const skill = roll(100, 1) / 100;
+    if (roll(14, 9) === 0) { stats[draftKey(name)] = { at: now, note: 'Not on the hiscores' }; return; }
+    const kc = (max, k, min) => { const n = Math.round(roll(max, k) * skill); return n < (min || 0) ? null : n; };
+    const s = {
+      ehb: Math.round(80 + skill * 1100 + roll(150, 2)),
+      slayer: Math.min(99, 70 + Math.round(skill * 25) + roll(6, 3)),
+      cox: kc(1400, 4, 25), cm: kc(250, 5, 5), tob: kc(900, 6, 25), hmt: kc(200, 7, 5), toa: kc(1600, 8, 25), tfa: kc(120, 10, 5),
+      at: now,
+    };
+    const ca = roll(7, 11) ? CA_TIERS[Math.min(5, Math.max(1, Math.round(skill * 5 + roll(2, 12) - 0.5)))] : '';
+    if (ca) s.ca = ca;
+    stats[draftKey(name)] = s;
+  });
+  return stats;
+}
+
 function demoStart() {
   const state = draftNew(4);
   state.teams[0].captain = 'Bruce';
   state.teams[1].captain = 'Finley';
   state.teams[2].captain = 'Marlin';
   state.teams[3].captain = 'Coral';
-  const doc = { state, players: DEMO_PLAYERS.slice(), version: 0, history: [], updated: '' };
+  const players = ['Bruce', 'Finley', 'Marlin', 'Coral'].concat(DEMO_PLAYERS);
+  const doc = { state, players, stats: demoStats(players, ''), version: 0, history: [], updated: '' };
   // A few rounds already picked, so the board has something on it.
   ['Krill Bill', 'Gill Gates', 'Reef Raider', 'Iron Barnacle', 'Finn Diesel', 'Anchor Annie', 'Chum Lord', 'Tidecaller', 'Salty Pete']
     .forEach(rsn => demoChange(doc, { action: 'pick', rsn }));
@@ -29,7 +59,7 @@ function demoStart() {
 function demoLoad() {
   try {
     const doc = JSON.parse(localStorage.getItem(DEMO_KEY));
-    if (doc && doc.state && Array.isArray(doc.history)) return doc;
+    if (doc && doc.state && Array.isArray(doc.history) && doc.stats) return doc;
   } catch {}
   return demoStart();
 }
@@ -47,7 +77,7 @@ function demoChange(doc, request) {
   return done;
 }
 
-const demoView = doc => draftView({ state: doc.state, players: doc.players, version: doc.version, undo: doc.history[doc.history.length - 1] || null }, doc.updated);
+const demoView = doc => draftView({ state: doc.state, players: doc.players, stats: doc.stats, version: doc.version, undo: doc.history[doc.history.length - 1] || null }, doc.updated);
 
 // Answers like the sheet script would.
 function demoGet() { return demoView(demoLoad()); }
@@ -56,6 +86,13 @@ function demoPost(request) {
   const doc = demoLoad();
   if (String(request.pass || '').trim() !== DEMO_PASS) return { ok: false, signedOut: true, error: 'That passphrase isn\'t right.' };
   if (request.action === 'login') return demoView(doc);
+  if (request.action === 'stats') {
+    // The sample can't ask Wise Old Man, so it just stamps its made-up stats as fresh.
+    const now = new Date().toISOString().slice(0, 19).replace('T', ' ');
+    doc.stats = demoStats(doc.players, now);
+    try { localStorage.setItem(DEMO_KEY, JSON.stringify(doc)); } catch {}
+    return Object.assign(demoView(doc), { statsRun: { since: now, updated: doc.players.length, left: 0, wait: 0 } });
+  }
   const done = demoChange(doc, request);
   if (done.error) return Object.assign(demoView(doc), { ok: false, stale: !!done.stale, error: done.error });
   try { localStorage.setItem(DEMO_KEY, JSON.stringify(doc)); } catch {}

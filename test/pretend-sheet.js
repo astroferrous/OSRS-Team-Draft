@@ -39,6 +39,7 @@ PretendTab.prototype = {
         });
         return range;
       },
+      setValue(v) { return range.setValues([[v]]); },
       setNumberFormat(f) { each((r, c) => s.text[f === '@' ? 'add' : 'delete'](r + ',' + c)); return range; },
       clearContent() { each((r, c) => { if (s.d[r - 1]) s.d[r - 1][c - 1] = ''; }); return range; },
       setBackground(color) { each((r, c) => { s.colors[r + ',' + c] = color; }); return range; },
@@ -68,12 +69,53 @@ function pretendBook(storageKey) {
     save() { if (storageKey) localStorage.setItem(storageKey, JSON.stringify(tabs)); },
     getSheetByName: n => tabs[n] || null,
     insertSheet: n => (tabs[n] = new PretendTab(n)),
-    // Types RSNs into the Players tab, the way a host would.
+    // Types RSNs (and optionally CA tiers, as [rsn, tier]) into the Players tab, the way a host would.
     setPlayers(names) {
       const t = tabs.Players || (tabs.Players = new PretendTab('Players'));
-      t.d = [['RSN']].concat(names.map(n => [n]));
+      t.d = [['RSN', 'CA tier']].concat(names.map(n => (Array.isArray(n) ? n.slice() : [n, ''])));
     },
   };
+}
+
+// A pretend Wise Old Man. Every name gets made-up stats from a hash of the name, except:
+//   wom.untracked   names WOM doesn't track yet (GET 404, then POST 201 adds them)
+//   wom.unknown     names not on the hiscores (GET 404, POST 400)
+//   wom.limit       after this many requests, answers 429 with Retry-After: 30
+function pretendWom() {
+  const wom = { requests: [], untracked: new Set(), unknown: new Set(), limit: Infinity, down: false };
+  wom.statsFor = name => {
+    let seed = 0;
+    for (const c of name.toLowerCase()) seed = (seed * 33 + c.charCodeAt(0)) >>> 0;
+    const n = (k, max) => (((seed >>> k) ^ Math.imul(seed, k + 7)) >>> 0) % max;
+    const boss = kills => ({ kills, rank: kills < 0 ? -1 : 1000, ehb: 0 });
+    return {
+      ehb: 100 + n(1, 900) + 0.4,
+      latestSnapshot: { data: {
+        skills: { slayer: { level: 70 + n(2, 30) } },
+        bosses: {
+          chambers_of_xeric: boss(n(3, 800)), chambers_of_xeric_challenge_mode: boss(n(4, 3) ? n(4, 90) : -1),
+          theatre_of_blood: boss(n(5, 600)), theatre_of_blood_hard_mode: boss(-1),
+          tombs_of_amascut: boss(n(6, 500)), tombs_of_amascut_expert: boss(n(7, 200)), the_fractured_archive: boss(n(8, 60)),
+        },
+      } },
+    };
+  };
+  wom.fetch = (url, options) => {
+    const name = decodeURIComponent(url.split('/players/')[1]);
+    const method = (options.method || 'get').toLowerCase();
+    wom.requests.push({ url, method, headers: options.headers || {} });
+    const answer = (code, body, headers) => ({ getResponseCode: () => code, getContentText: () => JSON.stringify(body || {}), getHeaders: () => headers || {} });
+    if (wom.down) throw new Error('Address unavailable');
+    if (wom.requests.length > wom.limit) return answer(429, { message: 'Too many requests' }, { 'Retry-After': '30' });
+    if (wom.unknown.has(name)) return method === 'post' ? answer(400, { message: 'Failed to load hiscores' }) : answer(404, {});
+    if (wom.untracked.has(name)) {
+      if (method === 'get') return answer(404, { message: 'Player not found.' });
+      wom.untracked.delete(name);
+      return answer(201, wom.statsFor(name));
+    }
+    return answer(200, wom.statsFor(name));
+  };
+  return wom;
 }
 
 // Loads the real draft-sheet.gs with pretend Google services. Returns { doGet, doPost, handle, env }.
@@ -82,6 +124,8 @@ async function loadSheetScript(book, scriptUrl, props) {
     sleeps: [],
     cache: {},
     props: Object.assign({ EDIT_PASSPHRASE: PRETEND_PASS }, props),
+    wom: pretendWom(),
+    triggers: [],
   };
   const services = {
     SpreadsheetApp: { getActive: () => book, flush() {} },
@@ -93,11 +137,21 @@ async function loadSheetScript(book, scriptUrl, props) {
       formatDate: d => d.toISOString().slice(0, 19).replace('T', ' '),
     },
     Session: { getScriptTimeZone: () => 'UTC' },
+    UrlFetchApp: { fetch: (url, options) => env.wom.fetch(url, options) },
+    ScriptApp: {
+      getProjectTriggers: () => env.triggers.slice(),
+      deleteTrigger(t) { env.triggers = env.triggers.filter(x => x !== t); },
+      newTrigger(fn) {
+        const t = { fn, getHandlerFunction: () => fn };
+        const chain = { timeBased: () => chain, everyHours(n) { t.hours = n; return chain; }, create() { env.triggers.push(t); return t; } };
+        return chain;
+      },
+    },
     ContentService: { MimeType: { JSON: 'json' }, createTextOutput: text => ({ text, setMimeType() { return this; } }) },
   };
   const source = await (await window.fetch(scriptUrl + '?v=' + Date.now(), { cache: 'no-store' })).text();
   const names = Object.keys(services);
-  const made = new Function(...names, source + '\nreturn { doGet, doPost, handle };')(...names.map(n => services[n]));
+  const made = new Function(...names, source + '\nreturn { doGet, doPost, handle, updateStats, setUpStatsTimer, refreshStatsHourly };')(...names.map(n => services[n]));
   return Object.assign(made, { env, source });
 }
 

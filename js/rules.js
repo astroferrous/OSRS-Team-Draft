@@ -151,6 +151,16 @@ function draftApply(state, request, players, now) {
   }
 }
 
+// Combat Achievement tiers, lowest first. CA tiers are typed into the sheet by hand, so this reads the usual spellings.
+const CA_TIERS = ['Easy', 'Medium', 'Hard', 'Elite', 'Master', 'Grandmaster'];
+function draftCaTier(value) {
+  const k = String(value == null ? '' : value).toLowerCase().replace(/[^a-z]/g, '');
+  if (!k) return '';
+  if (k === 'gm' || k.indexOf('grand') === 0) return 'Grandmaster';
+  for (let i = 0; i < CA_TIERS.length; i++) if (k.indexOf(CA_TIERS[i].toLowerCase()) === 0) return CA_TIERS[i];
+  return '';
+}
+
 // Handles an editor's request against the saved draft. cur is { state, players, version, undo }, where undo is
 // the last change ({ summary, state } before it) or null. Returns { error, stale } or { summary, save }, where
 // save is { state, version } plus push (a change to remember for Undo) or pop (Undo used the last one).
@@ -179,5 +189,6 @@ function draftView(cur, updated) {
     version: cur.version,
     updated: updated || '',
     undo: cur.undo ? cur.undo.summary : '',
+    stats: cur.stats || {},   // { [draftKey(rsn)]: { ca, ehb, slayer, cox, cm, tob, hmt, toa, tfa, at, note } }
   };
 }

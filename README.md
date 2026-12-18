@@ -16,6 +16,10 @@ It's a static site for GitHub Pages: plain HTML, CSS and JavaScript, plus a smal
   including a reset), reset the draft, and change the teams or the pick order.
 - **Viewing:** anyone with the link sees who's on the clock, the next teams up, the pool, every team and the pick order.
   New picks flash in the team's color.
+- **Player stats:** each player shows their CA tier, EHB, Slayer level and raid KC (CoX, CM CoX, ToB, HMT, ToA with
+  Expert, and TFA). The pool can be sorted by any of them. Each team shows its total EHB, average Slayer level, average
+  CA tier and raid totals, so everyone can see whether the teams are balanced. EHB, Slayer and KC come from
+  [Wise Old Man](https://wiseoldman.net/). CA tiers are typed into the sheet, because Wise Old Man doesn't track them.
 - **Two editors at once:** every change carries the draft's version number. If someone else changed the draft first,
   the change is refused and the page shows the latest draft, so nobody overwrites anyone.
 
@@ -42,10 +46,18 @@ and its passphrase is `sample`.
 ### 1. Make the sheet
 
 1. Make a new Google Sheet.
-2. Rename the first tab to **Players**. Type `RSN` in A1 and one player per row below it.
+2. Rename the first tab to **Players**. Type `RSN` in A1 and `CA tier` in B1, then one player per row below.
    Select column A and use **Format > Number > Plain text** first, so a name like `10-4` doesn't turn into a date.
-   You can add players at any time, even during the draft. Names are matched ignoring case, and spaces, underscores
-   and hyphens count as the same, like in game.
+   - Column B is each player's Combat Achievement tier: Easy, Medium, Hard, Elite, Master or Grandmaster
+     (`GM` works too). Leave it blank if you don't know it.
+   - Put the captains on the Players tab too, so their stats show. A captain is never in the pool.
+   - Players don't need to be in the clan chat or a Wise Old Man group: the script looks up every name on this tab.
+   - You can add players at any time, even during the draft. Names are matched ignoring case, and spaces, underscores
+     and hyphens count as the same, like in game.
+
+   The script fills columns C to L the first time stats are updated: EHB, Slayer, CoX, CM CoX, ToB, HMT, ToA, TFA,
+   when the stats were updated, and a note when a lookup failed (such as "Not on the hiscores"). Don't type in those
+   columns: the next update replaces them.
 
 The script adds the other tabs the first time someone edits the draft:
 
@@ -67,10 +79,20 @@ on the website so Undo keeps track of them.
    Property: `EDIT_PASSPHRASE`. Value: the phrase the draft host will sign in with. Type it there yourself, and don't
    put it in the repo, in `js/config.js` or in a chat. A few words that are hard to guess work well. Spaces at the ends
    are ignored, and capital letters count.
-4. **Deploy > New deployment**, gear icon **> Web app**.
+4. Optional, for player stats (both are Script properties too):
+   - `WOM_API_KEY`: a Wise Old Man API key (see [their docs](https://docs.wiseoldman.net/) for how to ask for one).
+     Without one, Wise Old Man allows 20 lookups a minute per address, and Apps Script runs on Google's shared
+     servers, so other scripts may be using up the same allowance. Updates are slow, and some lookups may be refused.
+     With a key it allows 100 a minute, and a 40-player pool updates in under a minute.
+   - `WOM_USER_AGENT`: how Wise Old Man can reach you if the script causes trouble, such as your Discord name.
+     Wise Old Man asks every app to send one.
+5. **Deploy > New deployment**, gear icon **> Web app**.
    - Execute as: **Me**
    - Who has access: **Anyone**
-5. Click **Deploy**, allow access when Google asks, and copy the **Web app URL** (it ends in `/exec`).
+6. Click **Deploy**, allow access when Google asks, and copy the **Web app URL** (it ends in `/exec`).
+   Google asks to let the script "connect to an external service": that's Wise Old Man.
+7. Optional: to refresh the stats every hour by itself, choose `setUpStatsTimer` in the function list at the top of
+   the Apps Script editor and click **Run** once. Running it again doesn't make a second timer.
 
 To change the passphrase later, edit the Script property. It works at once, with no new deployment. Anyone signed in
 with the old phrase is signed out at their next change.
@@ -100,10 +122,14 @@ Apps Script allows plenty for a clan event, but stay at 10 seconds or more.
 1. Open the site and click **Editor sign in** (under the title). Enter the passphrase.
 2. Click **Teams** to set the number of teams, their names, colors and captains, then **Save teams**.
 3. Choose the **Pick order**.
-4. Click players in the pool to draft them. Use **Move** on a player to send them to another team or back to the pool.
-5. **Undo** reverses the last change, one at a time. **Reset draft** sends everyone back to the pool, keeping the teams
+4. Click **Update stats** before the draft to look every player up on Wise Old Man. The page shows its progress, and
+   pauses by itself if Wise Old Man asks it to slow down. Viewers see the stats as soon as they're saved.
+   Wise Old Man's numbers are as fresh as each player's last update there; a player it didn't track yet is added
+   and read from the hiscores. Hiscores only list kill counts above a minimum, so a low KC shows as `–`.
+5. Click players in the pool to draft them. Sort the pool by a stat to find, say, the highest EHB player left. Use **Move** on a player to send them to another team or back to the pool.
+6. **Undo** reverses the last change, one at a time. **Reset draft** sends everyone back to the pool, keeping the teams
    and captains, and Undo can bring the picks back.
-6. **Sign out** when you're done. The passphrase is kept only for this browser tab.
+7. **Sign out** when you're done. The passphrase is kept only for this browser tab.
 
 Making fewer teams sends the players on the removed teams back to the pool. The page asks before it does that.
 
@@ -114,6 +140,7 @@ Making fewer teams sends the players on the removed teams back to the pool. The 
 - Each wrong passphrase in the last 10 minutes adds a second to the wait for the next wrong one (up to 10 seconds),
   which makes guessing slow. The right passphrase never waits.
 - Changes run one at a time (LockService), so two editors can't save over each other.
+- Looking up stats needs the passphrase too. Players' stats are public anyway, on the hiscores and Wise Old Man.
 - Team names and captains are cleaned before they go in the sheet, so text like `=IMPORTXML(…)` can't become a formula.
 
 ## Testing
@@ -124,7 +151,8 @@ Serve the folder with any static server, for example `python -m http.server 8773
 - `http://localhost:8773/test/` for the automated checks of the sheet script.
 - `http://localhost:8773/test/site.html` for the site against a pretend sheet. Its passphrase is
   `pretend passphrase`. Open it in two tabs to watch one follow the other. **Another editor picks** makes a change
-  from "somewhere else", so you can see what happens when two editors clash.
+  from "somewhere else", so you can see what happens when two editors clash. Wise Old Man is pretend there too:
+  **Update stats** makes up numbers.
 
 After changing `js/rules.js` or `apps-script/draft-sheet.src.gs`, run `python apps-script/build.py` and paste the new
 `draft-sheet.gs` into Apps Script. The first automated check fails if you forget to build.
