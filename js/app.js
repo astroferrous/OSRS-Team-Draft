@@ -387,7 +387,7 @@ function drawTeams() {
           withStats ? h('span', { class: 'ehb' }, number(statsOf(t.captain).ehb)) : h('span', { class: 'tag' }, 'Captain')) : '',
         picks.map(p => h('li', { class: !firstDraw && !seen.has(draftKey(p.rsn)) ? 'fresh' : '' },
           h('span', { class: 'n' }, '#' + p.n),
-          h('span', { class: 'rsn' }, p.rsn), caBadge(p.rsn),
+          h('span', { class: 'rsn', title: p.rsn }, p.rsn), caBadge(p.rsn),
           withStats ? h('span', { class: 'ehb', title: 'EHB' }, number(statsOf(p.rsn).ehb)) : '',
           ui.editor ? h('select', { class: 'move', disabled: ui.sending, 'aria-label': 'Move ' + p.rsn, onchange: e => {
             const to = e.target.value;

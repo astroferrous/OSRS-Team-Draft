@@ -148,10 +148,10 @@ button.player:disabled { color: #9a8f78; cursor: default; }
 .team li { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 3px 0; border-bottom: 1px solid #2b241c; }
 .team li:last-child { border-bottom: 0; }
 .team .n { color: var(--muted); font-size: 15px; min-width: 30px; }
-.team .rsn { flex: 1; overflow-wrap: anywhere; }
+.team .rsn { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .team .tag { font-size: 15px; color: var(--yellow); }
 .team .captain .rsn { color: var(--yellow); font-weight: 700; }
-.team .move { font-size: 15px; padding: 3px 4px; max-width: 92px; }
+.team .move { flex: none; font-size: 14px; padding: 3px 2px; width: 64px; }
 .team li.fresh { animation: fresh 2.4s ease-out; }
 @keyframes fresh { 0%, 30% { background: color-mix(in srgb, var(--team) 45%, transparent); } 100% { background: transparent; } }
 .crown {
