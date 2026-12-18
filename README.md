@@ -22,6 +22,10 @@ It's a static site for GitHub Pages: plain HTML, CSS and JavaScript, plus a smal
   level, average CA tier, number of Grandmasters (GMs), and its clue and raid totals, so everyone can see whether the teams are balanced. EHB, combat,
   Slayer, clues and KC come from [Wise Old Man](https://wiseoldman.net/). CA tiers are typed into the sheet, because
   Wise Old Man doesn't track them.
+- **Sounds:** a short fanfare when a player is drafted, then a ship's bell when the next captain is on the clock.
+  The editor also hears a bubble pop when they click a player in the pool. Sounds start off: click **Sound: off**
+  under the title to turn them on (browsers only play sound after a click on the page). The choice is remembered
+  in that browser. The sounds are made in the browser, with no sound files.
 - **Two editors at once:** every change carries the draft's version number. If someone else changed the draft first,
   the change is refused and the page shows the latest draft, so nobody overwrites anyone.
 
@@ -37,6 +41,7 @@ and its passphrase is `sample`.
 | `js/rules.js` | The draft rules: whose pick it is, what's allowed, undo. The site and the sheet script share it. |
 | `js/data.js` | Reads the draft and sends changes. |
 | `js/app.js` | Draws the page and runs the editor's buttons. |
+| `js/sound.js` | The pick, turn and click sounds. |
 | `js/demo.js` | The sample draft. |
 | `apps-script/draft-sheet.gs` | **The file you paste into Apps Script.** Built from `draft-sheet.src.gs` and `js/rules.js`. |
 | `apps-script/build.py` | Rebuilds `draft-sheet.gs` after you change `draft-sheet.src.gs` or `js/rules.js`. |

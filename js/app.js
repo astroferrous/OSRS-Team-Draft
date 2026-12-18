@@ -70,6 +70,8 @@ let draft = null;           // the latest draft from the sheet
 let status = {};            // { at, error, saved }
 const seen = new Set();     // picks already drawn, so new ones can flash
 let firstDraw = true;
+let lastPickCount = 0;      // picks at the last draw, to hear a new one
+let lastTurn = '';          // who was on the clock at the last draw, to ring the bell for the next
 const ui = {
   editor: !!Pass.get(),     // signed in (checked again by the sheet on every change)
   signingIn: false,         // the sign-in box is open
@@ -160,6 +162,7 @@ async function updateStats() {
 
 function pickPlayer(rsn) {
   if (!ui.editor || ui.sending) return;
+  Sound.play('bubble');
   change({ action: 'pick', rsn, team: onClock() ? '' : ui.target });
 }
 
@@ -179,8 +182,22 @@ function draw() {
   drawPool();
   drawTeams();
   drawLog();
+  playSounds();
   draft.picks.forEach(p => seen.add(draftKey(p.rsn)));
   firstDraw = false;
+}
+
+// A fanfare when a player is drafted, then the ship's bell when the next captain is on the clock.
+function playSounds() {
+  const clock = onClock();
+  const turn = clock ? draft.picks.length + ':' + clock.team : '';
+  const drafted = draft.picks.length === lastPickCount + 1;
+  if (!firstDraw) {
+    if (drafted) Sound.play('fanfare');
+    if (turn && turn !== lastTurn) Sound.play('bell', drafted ? 0.9 : 0);
+  }
+  lastPickCount = draft.picks.length;
+  lastTurn = turn;
 }
 
 function drawStatus() {
@@ -199,6 +216,8 @@ function drawStatus() {
     bits.push(h('button', { type: 'button', class: 'linkish', 'aria-expanded': String(ui.signingIn),
       onclick: () => { ui.signingIn = !ui.signingIn; draw(); if (ui.signingIn) setTimeout(() => $('#pass') && $('#pass').focus()); } }, 'Editor sign in'));
   }
+  bits.push(h('button', { type: 'button', class: 'linkish sound', 'aria-pressed': String(Sound.on),
+    title: 'Sounds for picks and turns', onclick: () => { Sound.toggle(); drawStatus(); } }, Sound.on ? 'Sound: on' : 'Sound: off'));
   patch($('.status'), JSON.stringify([bits.map(b => b.textContent), ui.signingIn]), () => bits);
 }
 
