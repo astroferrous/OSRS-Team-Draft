@@ -19,16 +19,17 @@
   --crown: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 11 8' shape-rendering='crispEdges'%3E%3Cpath d='M0 1h1v1h1v1h1V2h1V0h3v2h1v1h1V2h1V1h1v7H0z'/%3E%3Cpath fill='%23ffd75e' d='M1 3h1v1h1V3h1V1h3v2h1v1h1V3h1v4H1z'/%3E%3Cpath fill='%23d2353a' d='M5 4h1v1H5z'/%3E%3C/svg%3E");
 }
 * { box-sizing: border-box; }
-html { background: #12100d; }
+html { background: #0a0e15; }
 body {
   margin: 0; min-height: 100vh; color: var(--white);
   font: 400 19px/1.25 RuneScape, Verdana, sans-serif;
   text-shadow: 1px 1px 0 #000;
+  /* Original pixel art: a moonlit sea with shark fins. It fades into the dark behind the panels. */
   background:
-    linear-gradient(180deg, #0000 0, #12100d 620px),
-    linear-gradient(#0d0b09 3px, #0000 3px) 0 0 / 100% 24px,
-    linear-gradient(90deg, #0d0b09 3px, #0000 3px) 0 0 / 48px 48px,
-    #1d1915;
+    linear-gradient(180deg, #0000 0, #0000 calc(max(100vw, 1280px) * .2), #0a0e15 calc(max(100vw, 1280px) * .333)),
+    url("../assets/backdrop.svg") top center / max(100vw, 1280px) auto no-repeat,
+    #0a0e15;
+  image-rendering: pixelated;
 }
 a { color: var(--orange); }
 h1, h2, h3 { font-weight: 700; margin: 0; line-height: 1.05; }
