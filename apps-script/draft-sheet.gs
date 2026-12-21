@@ -258,21 +258,34 @@ function refreshStatsHourly() {
   updateStats(SpreadsheetApp.getActive(), stamp(new Date(Date.now() - 50 * 60 * 1000)), 4.5 * 60 * 1000);
 }
 
-// Looks up every player whose stats are older than since (or missing), oldest first, for up to budget milliseconds.
+// Looks up every player whose stats are older than since (or missing), for up to budget milliseconds. Captains and
+// drafted players count too, even if they aren't on the Players tab. Never looked up goes first, then lookups that
+// got no stats last time, then the oldest.
 // Returns { updated, left, wait }, where wait is how many seconds Wise Old Man asked us to pause, or { error }.
 function updateStats(book, since, budget) {
   const tab = book.getSheetByName(TABS.players);
-  if (!tab || tab.getLastRow() < 2) return { error: 'The Players tab has no players yet.' };
+  const cur = readDraft(book);
+  const rows = tab ? cells(tab, PLAYER_HEADINGS.length) : [];
+  cur.state.teams.forEach(function (t) { if (t.captain) rows.push([t.captain]); });
+  cur.state.picks.forEach(function (p) { rows.push([p.rsn]); });
+  if (!rows.length) return { error: 'The Players tab has no players yet.' };
   const props = PropertiesService.getScriptProperties();
   const key = String(props.getProperty('WOM_API_KEY') || '').trim();
   const agent = String(props.getProperty('WOM_USER_AGENT') || '').trim() || 'OSRS-Team-Draft';
   const seen = {};
-  const due = cells(tab, PLAYER_HEADINGS.length).filter(function (r) {
+  const rank = function (r) {
+    if (!r[AT_COL]) return 0;
+    const s = cur.stats[draftKey(r[0])] || {};
+    return Object.keys(s).some(function (k) { return k !== 'at' && k !== 'note' && k !== 'ca'; }) ? 2 : 1;
+  };
+  const due = rows.filter(function (r) {
     const k = draftKey(r[0]);
     if (!k || seen[k]) return false;
     seen[k] = true;
     return !r[AT_COL] || r[AT_COL] < since;
-  }).sort(function (a, b) { return a[AT_COL] < b[AT_COL] ? -1 : a[AT_COL] > b[AT_COL] ? 1 : 0; }).map(function (r) { return r[0].trim(); });
+  }).map(function (r) { return { rsn: String(r[0]).trim(), rank: rank(r), at: r[AT_COL] || '' }; })
+    .sort(function (a, b) { return a.rank - b.rank || (a.at < b.at ? -1 : a.at > b.at ? 1 : 0); })
+    .map(function (d) { return d.rsn; });
   const start = Date.now(), found = [];
   let wait = 0;
   for (let i = 0; i < due.length && Date.now() - start < budget; i++) {
@@ -285,7 +298,7 @@ function updateStats(book, since, budget) {
     const lock = LockService.getScriptLock();
     if (!lock.tryLock(20000)) return { error: 'The draft is busy. Try again in a moment.' };
     try {
-      writeStats(tab, found, stamp(new Date()));
+      writeStats(tab || book.insertSheet(TABS.players), found, stamp(new Date()));
       SpreadsheetApp.flush();
     } finally {
       lock.releaseLock();
@@ -295,6 +308,7 @@ function updateStats(book, since, budget) {
 }
 
 // Writes each lookup into its player's row (found again by RSN, in case rows moved), leaving A and B alone.
+// A captain or drafted player with no row gets one added at the bottom, so their stats have somewhere to go.
 // Every player looked up gets a new Stats updated time, even when the lookup failed, so a run always moves on.
 function writeStats(tab, found, now) {
   const head = tab.getRange(1, 1, 1, PLAYER_HEADINGS.length).getDisplayValues()[0];
@@ -303,8 +317,12 @@ function writeStats(tab, found, now) {
   tab.getRange(1, 3, 1, PLAYER_HEADINGS.length - 2).setValues([PLAYER_HEADINGS.slice(2)]).setFontWeight('bold');
   const names = cells(tab, 1).map(function (r) { return draftKey(r[0]); });
   found.forEach(function (f) {
-    const at = names.indexOf(draftKey(f.rsn));
-    if (at < 0) return;
+    let at = names.indexOf(draftKey(f.rsn));
+    if (at < 0) {
+      at = Math.max(names.length, tab.getLastRow() - 1);
+      tab.getRange(at + 2, 1).setNumberFormat('@').setValue(f.rsn);
+      names[at] = draftKey(f.rsn);
+    }
     if (!f.got.keep) {   // a lookup that failed for a while keeps the stats from last time
       const s = f.got.stats || {};
       const row = STAT_KEYS.map(function (k) { return s[k] == null ? '' : s[k]; });
